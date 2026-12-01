@@ -1,0 +1,75 @@
+name: Deploy Kubik3D to GitHub Pages
+
+# Публикует Кубик3D как статический сайт на GitHub Pages.
+# При каждом пуше в main берёт готовый dist/Kubik3D.html и выкладывает
+# его как index.html. Если готового файла нет — собирает его из исходников.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Собрать сайт
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Подготовить Node.js
+        if: ${{ !hashFiles('dist/Kubik3D.html') }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Собрать dist/Kubik3D.html
+        if: ${{ !hashFiles('dist/Kubik3D.html') }}
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+          npm run build
+
+      - name: Сформировать _site
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+          cp dist/Kubik3D.html _site/index.html
+          # отключаем обработку Jekyll, чтобы отдавать файл как есть
+          touch _site/.nojekyll
+          # проверяем, что получился целый HTML-документ
+          grep -qi "</html>" _site/index.html
+          du -h _site/index.html
+          ls -la _site
+
+      - name: Настроить Pages
+        uses: actions/configure-pages@v5
+
+      - name: Загрузить артефакт
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Опубликовать
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
