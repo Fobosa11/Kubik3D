@@ -1,0 +1,24 @@
+# --- Зависимости ---
+node_modules/
+.pnpm-store/
+
+# Готовые Windows-сборки (слишком большие для Git: >100 МБ на файл).
+# Публикуются как артефакты в GitHub Releases.
+release/
+
+# Временные файлы сборки
+obj/
+tmp/
+temp/
+out/
+__pycache__/
+*.pyc
+*.class
+*.dex
+
+# Логи и системный мусор
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

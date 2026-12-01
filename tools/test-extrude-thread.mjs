@@ -1,0 +1,105 @@
+import { chromium } from 'playwright-core';
+import path from 'node:path';
+import fs from 'node:fs';
+fs.mkdirSync('shots',{recursive:true});
+const url='file:///'+path.resolve('dist/Kubik3D.html').replace(/\\/g,'/');
+const browser=await chromium.launch({executablePath:'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox']});
+const context=await browser.newContext({viewport:{width:1600,height:1000}});
+const page=await context.newPage();
+const errors=[]; page.on('console',m=>{if(m.type()==='error')errors.push(m.text())}); page.on('pageerror',e=>errors.push(e.message));
+await page.goto(url,{waitUntil:'load'}); await page.waitForFunction(()=>window.kubik?.viewer); await page.waitForTimeout(900);
+const checks=[]; const check=(n,c,d='')=>{checks.push({n,ok:!!c});console.log(`${c?'PASS':'FAIL'} — ${n}${d?` (${d})`:''}`)};
+async function selectBoxFace(){
+  await page.locator('.shape-tile[data-kind="box"]').click(); await page.waitForTimeout(400);
+  await page.evaluate(()=>{const a=window.kubik;a.viewer.setView('fit');a.setFaceMode(true);}); await page.waitForTimeout(600);
+  const pt=await page.evaluate(()=>{const app=window.kubik;const V=app.viewer.camera.position.constructor;const v=new V(0,0,10);v.project(app.viewer.camera);const r=app.viewer.canvas.getBoundingClientRect();return {x:(v.x*.5+.5)*r.width+r.left,y:(-v.y*.5+.5)*r.height+r.top};});
+  await page.mouse.click(pt.x,pt.y); await page.waitForTimeout(500);
+  return await page.evaluate(()=>({face:window.kubik.faceSelections.length>0,normal:window.kubik.faceSelections[0]?.normal?.toArray()}));
+}
+const first = await selectBoxFace();
+check('грань выбрана для выдавливания', first.face, JSON.stringify(first));
+await page.fill('#extrude-distance','5'); await page.locator('#extrude-distance').press('Tab');
+check('поле выдавливания доступно', (await page.locator('[data-action="extrude-out"]').count())===1);
+await page.click('[data-action="extrude-out"]'); await page.waitForTimeout(1600);
+const outState=await page.evaluate(()=>{const a=window.kubik;const info=a.inspectScene(false);return {kind:a.project.nodes[0]?.kind,vol:info?.volume,tris:info?.triangles,open:info?.openEdges,size:info?.size};});
+check('выдавливание добавляет материал', outState.kind==='mesh' && outState.vol>9900 && outState.vol<10100, JSON.stringify(outState));
+check('выдавленный меш замкнут', outState.open===0, JSON.stringify({open:outState.open}));
+const maxSize=Math.max(outState.size.x,outState.size.y,outState.size.z);
+check('размер увеличился на 5 мм', Math.abs(maxSize-25)<0.3, JSON.stringify(outState.size));
+await page.screenshot({path:'shots/14-extrude.png'});
+
+await page.evaluate(()=>window.kubik.undo()); await page.waitForTimeout(900);
+const undoed=await page.evaluate(()=>({kind:window.kubik.project.nodes[0]?.kind,vol:window.kubik.inspectScene(false)?.volume}));
+check('undo возвращает кубик после выдавливания', undoed.kind==='box' && undoed.vol>7999, JSON.stringify(undoed));
+
+await page.evaluate(()=>window.kubik.resetProject()); await page.waitForTimeout(300);
+await selectBoxFace();
+await page.fill('#extrude-distance','5'); await page.locator('#extrude-distance').press('Tab');
+await page.click('[data-action="extrude-in"]'); await page.waitForTimeout(1600);
+const inState=await page.evaluate(()=>{const a=window.kubik;const info=a.inspectScene(false);return {kind:a.project.nodes[0]?.kind,vol:info?.volume,size:info?.size,open:info?.openEdges};});
+check('вдавливание уменьшает объём', inState.kind==='mesh' && inState.vol<6100 && inState.vol>5900, JSON.stringify(inState));
+check('вдавленный меш замкнут', inState.open===0, JSON.stringify({open:inState.open}));
+
+await page.evaluate(()=>window.kubik.resetProject()); await page.waitForTimeout(300);
+await selectBoxFace();
+check('ползунок сглаживания есть', (await page.locator('#chamfer-smooth').count())===1);
+await page.locator('#chamfer-width').fill('2'); await page.locator('#chamfer-width').press('Tab');
+await page.evaluate(()=>{const i=document.getElementById('chamfer-smooth');i.value='4';i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));});
+await page.waitForTimeout(300);
+check('сглаживание 4 установлено', (await page.evaluate(()=>window.kubik.chamferSmooth))===4);
+await page.click('[data-action="apply-chamfer"]'); await page.waitForTimeout(1600);
+const smoothState=await page.evaluate(()=>{const a=window.kubik;const info=a.inspectScene(false);return {vol:info?.volume,tris:info?.triangles,open:info?.openEdges};});
+check('скруглённая фаска замкнута', smoothState.open===0, JSON.stringify({open:smoothState.open}));
+check('скругление мягче острой фаски', smoothState.vol>7900 && smoothState.vol<7999, JSON.stringify(smoothState));
+await page.screenshot({path:'shots/15-chamfer-smooth.png'});
+
+await page.evaluate(()=>window.kubik.resetProject()); await page.waitForTimeout(300);
+await page.locator('.shape-tile[data-kind="thread"]').click(); await page.waitForTimeout(700);
+await page.locator('[data-thread-preset]').filter({hasText:'G1/2'}).click(); await page.waitForTimeout(700);
+const pipe=await page.evaluate(()=>{const a=window.kubik;const n=a.project.nodes[0];const info=a.inspectScene(false);return {family:n.params.family,d:n.params.diameter,p:n.params.pitch,size:info?.size,open:info?.openEdges};});
+check('трубная резьба G1/2"', pipe.family==='pipe' && Math.abs(pipe.d-20.955)<0.01 && Math.abs(pipe.p-1.814)<0.01, JSON.stringify(pipe));
+check('трубная резьба замкнута', pipe.open===0, JSON.stringify({open:pipe.open}));
+check('диаметр G1/2 около 20,9 мм', pipe.size && Math.abs(pipe.size.x-20.955)<0.4, JSON.stringify(pipe.size));
+
+await page.selectOption('select[data-param="fit"]','internal'); await page.waitForTimeout(500);
+await page.locator('input[data-param="allowance"]').fill('0.35'); await page.locator('input[data-param="allowance"]').press('Tab'); await page.waitForTimeout(700);
+const allowance=await page.evaluate(()=>{const a=window.kubik;const n=a.project.nodes[0];const info=a.inspectScene(false);return {fit:n.params.fit,allowance:n.params.allowance,size:info?.size,open:info?.openEdges};});
+check('припуск внутренней резьбы применяется', allowance.fit==='internal' && allowance.size.x>21.1, JSON.stringify(allowance));
+check('резьба с припуском замкнута', allowance.open===0, JSON.stringify({open:allowance.open}));
+await page.screenshot({path:'shots/16-pipe-thread.png'});
+await page.evaluate(()=>window.kubik.resetProject());
+await page.waitForTimeout(300);
+await selectBoxFace();
+const p1=await page.evaluate(()=>{const app=window.kubik;const V=app.viewer.camera.position.constructor;const v=new V(5,0,10);v.project(app.viewer.camera);const r=app.viewer.canvas.getBoundingClientRect();return {x:(v.x*.5+.5)*r.width+r.left,y:(-v.y*.5+.5)*r.height+r.top};});
+const p2=await page.evaluate(()=>{const app=window.kubik;const V=app.viewer.camera.position.constructor;const v=new V(-5,0,10);v.project(app.viewer.camera);const r=app.viewer.canvas.getBoundingClientRect();return {x:(v.x*.5+.5)*r.width+r.left,y:(-v.y*.5+.5)*r.height+r.top};});
+await page.evaluate(()=>window.kubik.clearFaceSelection());
+await page.mouse.click(p1.x,p1.y); await page.waitForTimeout(400);
+await page.keyboard.down('Shift');
+await page.mouse.click(p2.x,p2.y);
+await page.keyboard.up('Shift');
+await page.waitForTimeout(500);
+const twoFaces=await page.evaluate(()=>{const a=window.kubik;return {count:a.faceSelections.length,normals:a.faceSelections.map(f=>f.normal.toArray().map(v=>Math.round(v))),text:document.getElementById('inspector').innerText.slice(0,30)};});
+check('Shift+клик выбирает две соседние грани', twoFaces.count===2, JSON.stringify(twoFaces));
+await page.locator('#chamfer-width').fill('1'); await page.locator('#chamfer-width').press('Tab');
+await page.click('[data-action="apply-chamfer"]'); await page.waitForTimeout(1600);
+const multiChamfer=await page.evaluate(()=>{const a=window.kubik;const info=a.inspectScene(false);return {kind:a.project.nodes[0]?.kind,open:info?.openEdges,vol:info?.volume,tris:info?.triangles};});
+check('фаска двух соседних граней замкнута', multiChamfer.kind==='mesh' && multiChamfer.open===0 && multiChamfer.vol<8000, JSON.stringify(multiChamfer));
+await page.screenshot({path:'shots/17-multiface-chamfer.png'});
+
+await page.evaluate(()=>window.kubik.resetProject());
+await page.waitForTimeout(300);
+await selectBoxFace();
+await page.evaluate(()=>window.kubik.clearFaceSelection());
+await page.mouse.click(p1.x,p1.y); await page.waitForTimeout(350);
+await page.keyboard.down('Shift'); await page.mouse.click(p2.x,p2.y); await page.keyboard.up('Shift');
+await page.waitForTimeout(400);
+await page.fill('#extrude-distance','5'); await page.locator('#extrude-distance').press('Tab');
+await page.click('[data-action="extrude-out"]'); await page.waitForTimeout(1800);
+const multiExtrude=await page.evaluate(()=>{const a=window.kubik;const info=a.inspectScene(false);return {kind:a.project.nodes[0]?.kind,open:info?.openEdges,vol:info?.volume,size:info?.size};});
+check('выдавливание двух соседних граней замкнуто', multiExtrude.kind==='mesh' && multiExtrude.open===0, JSON.stringify(multiExtrude));
+check('выдавливание двух граней даёт 12000 мм³', multiExtrude.vol>11900 && multiExtrude.vol<12100, JSON.stringify(multiExtrude.size));
+await page.screenshot({path:'shots/18-multiface-extrude.png'});
+
+console.log('errors:',errors.length?errors:'none');
+await browser.close();
+const failed=checks.filter(c=>!c.ok); console.log(`Итог ${checks.length-failed.length}/${checks.length}`); process.exit(failed.length?1:0);

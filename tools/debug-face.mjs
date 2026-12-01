@@ -1,0 +1,16 @@
+﻿import { chromium } from 'playwright-core';
+import path from 'node:path';
+const url='file:///'+path.resolve('dist/Kubik3D.html').replace(/\\/g,'/');
+const browser=await chromium.launch({executablePath:'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox']});
+const page=await browser.newPage({viewport:{width:1600,height:1000}}); const errs=[]; page.on('pageerror',e=>errs.push(e.stack)); page.on('console',m=>{if(m.type()==='error')errs.push(m.text())});
+await page.goto(url,{waitUntil:'load'}); await page.waitForFunction(()=>window.kubik?.viewer); await page.waitForTimeout(800);
+await page.locator('.shape-tile[data-kind="box"]').click(); await page.waitForTimeout(400);
+await page.evaluate(()=>{const a=window.kubik;a.viewer.setView('fit');a.setFaceMode(true);}); await page.waitForTimeout(700);
+console.log('faceMode', await page.evaluate(()=>window.kubik.faceMode), 'selections', await page.evaluate(()=>window.kubik.faceSelections.length));
+const pt=await page.evaluate(()=>{const app=window.kubik;const V=app.viewer.camera.position.constructor;const v=new V(0,0,10);v.project(app.viewer.camera);const r=app.viewer.canvas.getBoundingClientRect();return {x:(v.x*.5+.5)*r.width+r.left,y:(-v.y*.5+.5)*r.height+r.top};});
+console.log('pt',pt);
+await page.mouse.click(pt.x,pt.y); await page.waitForTimeout(600);
+console.log('after selections',await page.evaluate(()=>({sel:window.kubik.faceSelections.length,first:window.kubik.faceSelections[0]&&{area:window.kubik.faceSelections[0].area,n:window.kubik.faceSelections[0].normal.toArray()}})),'errs',errs);
+console.log('viewer face overlay', await page.evaluate(()=>!!window.kubik.viewer.faceOverlay));
+await page.screenshot({path:'shots/debug-face.png'});
+await browser.close();

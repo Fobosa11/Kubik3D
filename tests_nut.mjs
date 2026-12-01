@@ -1,0 +1,15 @@
+﻿import fs from 'node:fs';
+import * as THREE from 'three';
+import { createProject, createGroupFromSelection } from './src/core/project.js';
+import { createShapeNode } from './src/core/shapes.js';
+import { initCsg, evaluateGroupResult } from './src/core/csg.js';
+import { inspectModel, triangleCount, meshVolume } from './src/core/analysis.js';
+await initCsg(fs.readFileSync('node_modules/manifold-3d/manifold.wasm'));
+const assets=new Map(); const p=createProject('nut'); p.__assets=assets;
+const nut=createShapeNode('prism',{pos:[0,0,3.25],params:{width:13,height:6.5,sides:6},color:'#9fb4cf'});
+const thread=createShapeNode('thread',{pos:[0,0,3.25],isHole:true,params:{diameter:8,pitch:1.25,length:10,segments:48}});
+p.nodes.push(nut,thread); p.selection=[nut.id,thread.id];
+const g=createGroupFromSelection(p); const res=evaluateGroupResult(g,assets); const geo=res.geometry;
+const info=inspectModel([geo]);
+console.log('tris',triangleCount(geo),'vol',meshVolume(geo).toFixed(1),'open',info.openEdges,'nm',info.nonManifoldEdges,'shells',info.shells);
+geo.computeBoundingBox(); console.log('bbox',geo.boundingBox.min.toArray().map(v=>v.toFixed(1)),geo.boundingBox.max.toArray().map(v=>v.toFixed(1)));

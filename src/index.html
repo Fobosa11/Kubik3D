@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Кубик3D — локальный 3D-редактор для 3D-печати</title>
+  <style>/*__STYLES__*/</style>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-logo" id="brand-logo"></span>
+        <span class="brand-text">
+          <strong>Кубик3D</strong>
+          <small>локальный редактор</small>
+        </span>
+        <span class="offline-badge" title="Работает без интернета">офлайн</span>
+      </div>
+
+      <div class="project-block">
+        <input id="project-name" class="project-name" value="Без названия" spellcheck="false" maxlength="80" aria-label="Название проекта" />
+        <span class="saved-dot" id="saved-dot" title="Все изменения сохранены"></span>
+      </div>
+
+      <div class="toolbar-group">
+        <button class="btn ghost" id="btn-new" title="Новый проект">Новый</button>
+        <button class="btn ghost" id="btn-open" title="Открыть проект (Ctrl+O)">Открыть</button>
+        <button class="btn ghost" id="btn-save" title="Скачать проект (Ctrl+S)">Сохранить</button>
+        <span class="toolbar-sep"></span>
+        <button class="icon-btn" id="btn-undo" title="Отменить (Ctrl+Z)" disabled></button>
+        <button class="icon-btn" id="btn-redo" title="Повторить (Ctrl+Y)" disabled></button>
+      </div>
+
+      <div class="spacer"></div>
+
+      <div class="mode-switch" id="mode-switch" role="group" aria-label="Инструмент преобразования">
+        <button data-mode="translate" class="active" title="Перемещение (W)"><span class="mode-icon" data-icon="move"></span><span>Двигать</span></button>
+        <button data-mode="rotate" title="Вращение (E)"><span class="mode-icon" data-icon="rotate"></span><span>Вращать</span></button>
+        <button data-mode="scale" title="Масштаб (R)"><span class="mode-icon" data-icon="scale"></span><span>Масштаб</span></button>
+      </div>
+
+      <div class="toolbar-group combine-actions">
+        <button class="btn ghost combine-btn" id="btn-group" title="Объединить выделенные объекты (Ctrl+G)" disabled>
+          <span data-icon="group"></span><span class="combine-label">Объединить</span>
+        </button>
+        <button class="btn ghost combine-btn" id="btn-ungroup" title="Разъединить группу (Ctrl+Shift+G)" disabled>
+          <span data-icon="ungroup"></span><span class="combine-label">Разъединить</span>
+        </button>
+      </div>
+
+      <div class="toolbar-group">
+        <span class="toolbar-sep"></span>
+        <button class="btn ghost" id="btn-import">Импорт</button>
+        <button class="btn primary" id="btn-export">Экспорт STL</button>
+        <button class="icon-btn" id="btn-check" title="Проверить модель"></button>
+        <button class="icon-btn" id="btn-help" title="Справка и горячие клавиши">?</button>
+      </div>
+    </header>
+
+    <main class="workbench">
+      <aside class="panel left-panel">
+        <section class="panel-section">
+          <div class="section-head">
+            <h2>Фигуры</h2>
+            <span class="section-hint">клик — добавить</span>
+          </div>
+          <div class="shape-library" id="shape-grid"></div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-head"><h2>Рабочая плоскость</h2></div>
+          <div class="field-row">
+            <label for="workplane-input">Высота Z</label>
+            <div class="input-unit">
+              <input id="workplane-input" type="number" step="1" value="0" />
+              <span>мм</span>
+            </div>
+          </div>
+          <div class="mini-actions">
+            <button class="btn tiny" id="wp-zero">На стол</button>
+            <button class="btn tiny" id="wp-top" disabled>На верх выделения</button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-head"><h2>Привязка</h2></div>
+          <div class="field-row">
+            <label for="snap-select">Шаг сетки</label>
+            <select id="snap-select" class="select">
+              <option value="0">Выключена</option>
+              <option value="0.1">0,1 мм</option>
+              <option value="0.5">0,5 мм</option>
+              <option value="1" selected>1 мм</option>
+              <option value="5">5 мм</option>
+              <option value="10">10 мм</option>
+            </select>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="bed-volume-check" />
+            <span>Показывать область печати</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="grid-check" checked />
+            <span>Показывать сетку</span>
+          </label>
+        </section>
+
+        <section class="panel-section tip-card">
+          <div class="tip-icon" data-icon="lightbulb"></div>
+          <div>
+            <strong>Как сделать отверстие</strong>
+            <p>Добавьте фигуру, включите у неё режим «Отверстие» и сгруппируйте с основной деталью — получится вырез.</p>
+          </div>
+        </section>
+
+        <div class="panel-footer">
+          <button class="link-btn" id="btn-settings">Размер стола и настройки</button>
+        </div>
+      </aside>
+
+      <section class="viewport" id="viewport">
+        <canvas id="canvas"></canvas>
+
+        <div class="view-toolbar" id="view-toolbar">
+          <button data-view="iso" title="Изометрический вид">Изо</button>
+          <button data-view="top" title="Вид сверху">Сверху</button>
+          <button data-view="front" title="Вид спереди">Спереди</button>
+          <button data-view="right" title="Вид справа">Справа</button>
+          <span class="view-sep"></span>
+          <button data-view="fit" title="Вписать всё (F)">Вписать</button>
+          <button data-view="ortho" id="btn-ortho" title="Ортографическая проекция">Орто</button>
+          <span class="view-sep"></span>
+          <button data-view="face" id="btn-face-mode" title="Выбор граней и фаска (F2)">Грани</button>
+        </div>
+
+        <div class="empty-state" id="empty-state">
+          <div class="empty-art">
+            <svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="1.4">
+              <path d="M60 16 102 40v44L60 108 18 84V40Z" opacity=".55"/>
+              <path d="M60 16v46m0 0 42-22M60 62 18 40" opacity=".35"/>
+              <path d="M60 62v46" opacity=".18" stroke-dasharray="4 5"/>
+            </svg>
+          </div>
+          <h2>Начните моделировать</h2>
+          <p>Выберите фигуру слева или перетащите готовую модель <b>STL</b> / <b>OBJ</b> прямо сюда.</p>
+          <div class="empty-actions">
+            <button class="btn primary" data-quick="box">Добавить кубик</button>
+            <button class="btn" data-quick="import">Импортировать STL</button>
+          </div>
+          <span class="empty-note">Всё считается и сохраняется на этом компьютере</span>
+        </div>
+
+        <div class="viewport-hint" id="viewport-hint">
+          <span><b>ЛКМ</b> — выбрать</span>
+          <span><b>ПКМ</b> — панорама</span>
+          <span><b>Колесо</b> — масштаб</span>
+          <span><b>W E R</b> — инструменты</span>
+        </div>
+
+        <div class="busy-overlay hidden" id="busy-overlay">
+          <div class="spinner"></div>
+          <span id="busy-label">Вычисляю…</span>
+        </div>
+
+        <div class="drop-overlay hidden" id="drop-overlay">
+          <div class="drop-box">
+            <div class="drop-icon" data-icon="import"></div>
+            <strong>Отпустите файлы</strong>
+            <span>STL или OBJ — добавлю на рабочую плоскость</span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel right-panel">
+        <div class="tabs" id="right-tabs">
+          <button data-tab="inspector" class="active">Инспектор</button>
+          <button data-tab="tree">Объекты <span class="tab-count" id="tree-count">0</span></button>
+        </div>
+        <div class="tab-body" id="tab-inspector"><div id="inspector"></div></div>
+        <div class="tab-body hidden" id="tab-tree"><div id="tree"></div></div>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <span id="status-selection" class="status-strong">Ничего не выбрано</span>
+      <span class="status-dot"></span>
+      <span id="status-scene">Сцена пуста</span>
+      <span class="spacer"></span>
+      <span id="status-workplane">Плоскость Z = 0 мм</span>
+      <span class="status-dot"></span>
+      <span id="status-snap">Шаг 1 мм</span>
+      <span class="status-dot"></span>
+      <span id="status-bed">Стол 220 × 220 × 250 мм</span>
+      <span class="spacer"></span>
+      <span id="status-tris">0 треугольников</span>
+      <span class="status-dot"></span>
+      <span id="status-fps">— fps</span>
+    </footer>
+  </div>
+
+  <div id="toast-root" class="toast-root"></div>
+
+  <div id="modal-root" class="modal-root hidden">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal" role="dialog" aria-modal="true">
+      <header class="modal-head">
+        <h2 id="modal-title"></h2>
+        <button class="icon-btn modal-close" id="modal-close" title="Закрыть">×</button>
+      </header>
+      <div class="modal-body" id="modal-body"></div>
+      <footer class="modal-foot" id="modal-foot"></footer>
+    </div>
+  </div>
+
+  <input type="file" id="file-project" accept=".kubik3d,.json,application/json" hidden />
+  <input type="file" id="file-models" accept=".stl,.obj" multiple hidden />
+
+  <!--__SCRIPT__-->
+</body>
+</html>
