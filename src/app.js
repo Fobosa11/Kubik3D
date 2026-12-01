@@ -34,6 +34,14 @@ import {
 } from './core/csg.js';
 import { buildChamferCutters, buildFacePrism } from './core/faces.js';
 import {
+  SKETCH_PRESETS,
+  createSketchPreset,
+  sketchLayers,
+  resolveSketchPolygons,
+  polygonBounds,
+  roundedContour,
+} from './core/sketch.js';
+import {
   createAsset,
   geometriesToAsciiSTL,
   geometriesToBinarySTL,
@@ -54,6 +62,8 @@ import {
   projectToFile,
 } from './core/project-io.js';
 import { Viewer } from './viewer.js';
+import { HOSE_STL_PARTS } from './assets/hose-parts.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { alignIcon, icon, shapeIcon } from './icons.js';
 import {
   DEG,
@@ -229,6 +239,15 @@ export class App {
         <button class="shape-tile preset-tile" data-model-preset="nut-m8" title="Гайка M8 с резьбой">
           ${shapeIcon('prism', 30)}<span>Гайка M8</span>
         </button>
+      </div>
+      <div class="shape-group-title">Быстросъёмы для шланга · STL</div>
+      <div class="shape-grid">
+        ${HOSE_STL_PARTS.map(
+          (part) => `
+          <button class="shape-tile preset-tile hose-part-tile" data-hose-part="${part.id}" title="${escapeHtml(part.hint)}">
+            ${shapeIcon('quickConnect', 30)}<span>${escapeHtml(part.name)}</span>
+          </button>`,
+        ).join('')}
       </div>`;
   }
 
@@ -236,6 +255,11 @@ export class App {
     const dom = this.dom;
 
     dom.shapeGrid.addEventListener('click', (event) => {
+      const hosePart = event.target.closest('[data-hose-part]');
+      if (hosePart) {
+        this.addHosePart(hosePart.dataset.hosePart);
+        return;
+      }
       const preset = event.target.closest('[data-model-preset]');
       if (preset) {
         this.addModelPreset(preset.dataset.modelPreset);
@@ -342,6 +366,10 @@ export class App {
       const view = button.dataset.view;
       if (view === 'face') {
         this.setFaceMode(!this.faceMode);
+        return;
+      }
+      if (view === 'measure') {
+        this.toggleMeasure();
         return;
       }
       if (view === 'ortho') {
@@ -660,6 +688,60 @@ export class App {
     }
   }
 
+  async addHosePart(partId) {
+    const part = HOSE_STL_PARTS.find((item) => item.id === partId);
+    if (!part) return;
+    const workplane = this.project.workplane;
+    try {
+      const geometry = await this.busy(`Загружаю ${part.name}…`, async () => {
+        this._hoseCache = this._hoseCache || new Map();
+        if (this._hoseCache.has(part.id)) return this._hoseCache.get(part.id).clone();
+        if (typeof DecompressionStream === 'undefined') {
+          throw new Error('Браузер не поддерживает распаковку встроенных STL');
+        }
+        const binary = atob(part.data);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index += 1) {
+          bytes[index] = binary.charCodeAt(index);
+        }
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+        const buffer = await new Response(stream).arrayBuffer();
+        const raw = new STLLoader().parse(buffer);
+        const normalized = normalizeImportedGeometry(raw, { scale: 1, yUp: false });
+        raw.dispose();
+        normalized.computeBoundingBox();
+        const box = normalized.boundingBox;
+        const center = box.getCenter(new THREE.Vector3());
+        normalized.translate(-center.x, -center.y, -box.min.z);
+        normalized.computeBoundingBox();
+        normalized.computeBoundingSphere();
+        this._hoseCache.set(part.id, normalized);
+        return normalized.clone();
+      });
+
+      if (!geometry) throw new Error('Пустая геометрия');
+      const asset = createAsset(geometry, part.name);
+      this.assets.set(asset.id, asset);
+      const node = createMeshNode(asset.id, this.uniqueName(part.name), {
+        color: '#9fb4cf',
+      });
+      node.pos = [0, 0, workplane];
+      this.project.nodes.push(node);
+      this.project.selection = [node.id];
+      this.afterMutation({ geometry: true, label: 'Готовая деталь STL' });
+      this.viewer.updateSelectionVisuals();
+      this.renderAll();
+      const size = asset.geometry.boundingBox.getSize(new THREE.Vector3());
+      this.toast(
+        `${part.name}: ${fmt(size.x, 1)}×${fmt(size.y, 1)}×${fmt(size.z, 1)} мм`,
+        'success',
+      );
+    } catch (error) {
+      console.error(error);
+      this.toast(`${part.name}: ${error.message}`, 'error');
+    }
+  }
+
   setMode(mode) {
     this.mode = mode;
     this.viewer.setMode(mode);
@@ -688,6 +770,13 @@ export class App {
     }
     this.renderInspector();
     this.renderStatus();
+  }
+
+  toggleMeasure(force = null) {
+    const active = force === null ? !this.viewer.measureMode : Boolean(force);
+    this.viewer.setMeasureMode(active);
+    document.getElementById('btn-measure')?.classList.toggle('active', active);
+    if (active) this.toast('Линейка: кликните две точки на модели или столе', 'info');
   }
 
   setFaceSelection(face, nodeId, additive = false) {
@@ -1153,84 +1242,156 @@ export class App {
     const node = this.selected[0];
     if (!node || node.kind !== 'sketch') return;
     const params = node.params;
-    let points = [];
-    if (params.profile === 'contour') {
-      points = String(params.points || '')
-        .split(/[\n;]+/)
-        .map((row) => row.trim().split(/[,\s]+/).map(Number))
-        .filter((pair) => pair.length === 2 && pair.every(Number.isFinite));
-    } else if (params.profile === 'circle' || params.profile === 'polygon') {
-      const revolving = params.operation === 'revolve';
-      const radius = revolving ? Number(params.depth || 12) / 2 : Number(params.radius || 8);
-      const centerX = revolving ? Number(params.radius || 8) + radius : 0;
-      const segments = params.profile === 'circle'
-        ? 32
-        : Math.max(3, Math.min(64, Math.round(Number(params.sides) || 6)));
-      points = Array.from({ length: segments }, (_, index) => {
-        const angle = (index / segments) * Math.PI * 2;
-        return [centerX + radius * Math.cos(angle), radius * Math.sin(angle)];
-      });
-    } else if (params.operation === 'revolve') {
-      const inner = Number(params.radius || 8);
-      const outer = inner + Number(params.depth || 12);
-      const halfHeight = Number(params.width || 20) / 2;
-      points = [[inner, -halfHeight], [outer, -halfHeight], [outer, halfHeight], [inner, halfHeight]];
-    } else {
-      const width = Number(params.width || 20) / 2;
-      const depth = Number(params.depth || 12) / 2;
-      points = [[-width, -depth], [width, -depth], [width, depth], [-width, depth]];
+    let layers = sketchLayers(params);
+    if (!layers.length) {
+      layers = [{
+        op: 'union',
+        points: [[-20, -12], [20, -12], [20, 12], [-20, 12]],
+        radii: [],
+      }];
     }
-    if (points.length < 3) points = [[-10, -6], [10, -6], [10, 6], [-10, 6]];
+    layers = layers.map((layer) => ({
+      op: layer.op || 'union',
+      points: layer.points.map((point) => [Number(point[0]), Number(point[1])]),
+      radii: layer.points.map((_, index) => Math.max(0, Number(layer.radii?.[index]) || 0)),
+    }));
+    let activeLayer = 0;
     let selectedPoint = 0;
     let dragging = false;
+    let gridStep = Math.max(0.01, Math.min(1, Number(params.gridStep) || 0.5));
+    let snapEnabled = params.snapEnabled !== false;
+    let measureMode = false;
+    let measureStart = null;
+    let measureEnd = null;
+    let hoverMeasure = null;
+    let background = params.background && typeof params.background === 'object'
+      ? { ...params.background }
+      : null;
+    let bgImage = null;
+    if (background?.data) {
+      bgImage = new Image();
+      bgImage.onload = () => draw();
+      bgImage.src = background.data;
+    }
+
+    const opOptions = [
+      ['union', 'Объединить'],
+      ['subtract', 'Вычесть'],
+      ['intersect', 'Пересечение'],
+      ['outer', 'Оставить внешний контур'],
+      ['inner', 'Оставить внутренний контур'],
+    ];
+    const presetButtons = SKETCH_PRESETS.map(
+      (preset) => `<button class="btn tiny" data-sketch-preset="${preset.id}">${preset.label}</button>`,
+    ).join('');
     const content = `
-      <div class="sketch-editor">
+      <div class="sketch-editor sketch-editor-v2">
         <div class="sketch-drawing">
-          <div class="sketch-editor-heading"><strong>Контур на плоскости XY</strong><span>Клик — точка · перетаскивание — изменить</span></div>
-          <canvas id="sketch-editor-canvas" aria-label="Редактор точек скетча"></canvas>
-          <div class="sketch-editor-tools">
-            <button class="btn tiny" data-sketch-reset>Прямоугольник 20 × 12</button>
-            <button class="btn tiny" data-sketch-delete>Удалить выбранную точку</button>
-            <button class="btn tiny" data-sketch-clear>Очистить контур</button>
+          <div class="sketch-editor-heading">
+            <strong>Контур на плоскости XY</strong>
+            <span>Клик — точка · перетаскивание — изменить · Shift не нужен</span>
           </div>
+          <div class="sketch-canvas-wrap">
+            <canvas id="sketch-editor-canvas" aria-label="Редактор контура скетча"></canvas>
+          </div>
+          <div class="sketch-tool-row">
+            <label class="check-row sketch-check">
+              <input type="checkbox" id="sketch-snap" ${snapEnabled ? 'checked' : ''} />
+              <span>Привязка к сетке</span>
+            </label>
+            <label>Сетка <input id="sketch-grid-step" type="number" min="0.01" max="1" step="0.01" value="${gridStep}" /> мм</label>
+            <button class="btn tiny" id="sketch-measure">Линейка</button>
+            <span id="sketch-measure-label" class="sketch-measure-label">—</span>
+          </div>
+          <div class="sketch-tool-row">
+            <label>Слой <select id="sketch-layer-select" class="select"></select></label>
+            <label>Операция <select id="sketch-layer-op" class="select">${opOptions.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+            <button class="btn tiny" id="sketch-add-layer">+ Слой</button>
+            <button class="btn tiny" id="sketch-delete-layer">Удалить слой</button>
+          </div>
+          <div class="sketch-preset-bar">${presetButtons}</div>
           <div class="sketch-point-editor">
             <span id="sketch-point-label">Точка 1</span>
-            <label>X <input type="number" step="0.1" data-sketch-axis="0" /></label>
-            <label>Y <input type="number" step="0.1" data-sketch-axis="1" /></label>
+            <label>X <input type="number" step="0.01" data-sketch-axis="0" /></label>
+            <label>Y <input type="number" step="0.01" data-sketch-axis="1" /></label>
+            <label>Скругление <input type="number" id="sketch-radius" min="0" step="0.5" /></label>
+            <span class="sketch-radius-presets">
+              ${[0, 1, 2, 5, 10].map((value) => `<button class="chip" data-sketch-radius="${value}">${value}</button>`).join('')}
+            </span>
+          </div>
+          <div class="sketch-bg-row">
+            <button class="btn tiny" id="sketch-bg-upload">Фоновое изображение…</button>
+            <input id="sketch-bg-file" type="file" accept="image/*" hidden />
+            <label>Ширина <input id="sketch-bg-width" type="number" min="1" step="1" value="${Number(background?.width) || 80}" /> мм</label>
+            <label>X <input id="sketch-bg-x" type="number" step="1" value="${Number(background?.x) || 0}" /></label>
+            <label>Y <input id="sketch-bg-y" type="number" step="1" value="${Number(background?.y) || 0}" /></label>
+            <label>Прозрачность <input id="sketch-bg-opacity" type="range" min="5" max="90" step="5" value="${Math.round((Number(background?.opacity) || 0.45) * 100)}" /></label>
+            <label class="check-row"><input id="sketch-bg-visible" type="checkbox" ${background?.visible !== false ? 'checked' : ''} /> Показать</label>
+            <button class="btn tiny" id="sketch-bg-clear">Убрать фон</button>
+          </div>
+          <div class="sketch-editor-tools">
+            <button class="btn tiny" data-sketch-reset>Прямоугольник 40 × 24</button>
+            <button class="btn tiny" data-sketch-delete>Удалить точку</button>
+            <button class="btn tiny" data-sketch-clear>Очистить слой</button>
           </div>
         </div>
         <div class="sketch-preview-pane">
-          <div class="sketch-editor-heading"><strong>Предпросмотр модели</strong><span>${node.params.operation === 'revolve' ? 'Revolve' : 'Extrude'} · ${fmt(node.params.operation === 'revolve' ? node.params.angle || 360 : node.params.height || 10, 1)} ${node.params.operation === 'revolve' ? '°' : 'мм'}</span></div>
-          <canvas id="sketch-preview-canvas" aria-label="Предпросмотр выдавливания"></canvas>
-          <p>${node.params.operation === 'revolve' ? 'Показано вращение профиля вокруг выбранной оси.' : 'Замкнутый профиль выдавливается симметрично относительно плоскости XY.'}</p>
+          <div class="sketch-editor-heading">
+            <strong>Предпросмотр</strong>
+            <span>${node.params.operation === 'revolve' ? 'Revolve' : 'Extrude'} · булевы операции 2D</span>
+          </div>
+          <canvas id="sketch-preview-canvas" aria-label="Предпросмотр скетча"></canvas>
+          <p id="sketch-info">Слоёв: ${layers.length}</p>
+          <p class="form-hint">Каждый пресет добавляет новый слой. Для отверстия выберите слой и операцию «Вычесть». «Внутренний контур» оставляет отверстия текущего профиля; форма нового слоя для этой операции не используется. Скругление в точке — квадратичная кривая Безье.</p>
         </div>
       </div>`;
+
     this.openModal({
       title: 'Редактор скетча',
-      width: 'min(980px, calc(100vw - 32px))',
+      width: 'min(1120px, calc(100vw - 28px))',
       content,
       actions: [
         { label: 'Отмена', kind: 'ghost' },
         {
-          label: 'Применить контур',
+          label: 'Применить скетч',
           kind: 'primary',
           onClick: () => {
-            if (points.length < 3) {
-              this.toast('Для замкнутого профиля нужно не менее трёх точек', 'error');
+            const usable = layers.filter((layer) => layer.points.length >= 3);
+            if (!usable.length) {
+              this.toast('Нужен хотя бы один замкнутый контур из трёх точек', 'error');
               return false;
             }
-            const previous = { profile: node.params.profile, points: node.params.points };
-            node.params.profile = 'contour';
-            node.params.points = points.map((point) => point.map((value) => round(value, 3)).join(',')).join('\n');
+            if (node.params.operation === 'revolve' && usable.length > 1) {
+              this.toast('Revolve поддерживает один контур — удалите лишние слои', 'error');
+              return false;
+            }
+            const previous = {
+              profile: node.params.profile,
+              points: node.params.points,
+              layers: node.params.layers,
+              gridStep: node.params.gridStep,
+              snapEnabled: node.params.snapEnabled,
+              background: node.params.background,
+            };
+            node.params.profile = 'layers';
+            node.params.layers = usable.map((layer) => ({
+              op: layer.op,
+              points: layer.points.map((point) => point.map((value) => round(value, 3))),
+              radii: layer.points.map((_, index) => round(Number(layer.radii[index]) || 0, 2)),
+            }));
+            node.params.points = usable[activeLayer]?.points
+              .map((point) => point.map((value) => round(value, 3)).join(','))
+              .join('\n') || '';
+            node.params.gridStep = gridStep;
+            node.params.snapEnabled = snapEnabled;
+            node.params.background = background;
             try {
               getBaseGeometry(node, this.assets);
             } catch (error) {
-              node.params.profile = previous.profile;
-              node.params.points = previous.points;
-              this.toast(`Контур не принят: ${error.message}`, 'error');
+              Object.assign(node.params, previous);
+              this.toast(`Скетч не принят: ${error.message}`, 'error');
               return false;
             }
-            this.syncDetachableLid(node);
             this.afterMutation({ geometry: true, label: 'Редактирование скетча' });
             this.renderAll();
             return true;
@@ -1242,6 +1403,20 @@ export class App {
     const canvas = this.dom.modalBody.querySelector('#sketch-editor-canvas');
     const preview = this.dom.modalBody.querySelector('#sketch-preview-canvas');
     const pointLabel = this.dom.modalBody.querySelector('#sketch-point-label');
+    const layerSelect = this.dom.modalBody.querySelector('#sketch-layer-select');
+    const opSelect = this.dom.modalBody.querySelector('#sketch-layer-op');
+    const radiusInput = this.dom.modalBody.querySelector('#sketch-radius');
+    const measureLabel = this.dom.modalBody.querySelector('#sketch-measure-label');
+    const info = this.dom.modalBody.querySelector('#sketch-info');
+    const measureButton = this.dom.modalBody.querySelector('#sketch-measure');
+
+    const active = () => layers[activeLayer];
+    const clampSelection = () => {
+      if (activeLayer >= layers.length) activeLayer = layers.length - 1;
+      if (activeLayer < 0) activeLayer = 0;
+      const count = active()?.points.length || 0;
+      if (selectedPoint >= count) selectedPoint = Math.max(0, count - 1);
+    };
     const resizeCanvas = (element) => {
       const rect = element.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
@@ -1251,135 +1426,477 @@ export class App {
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
       return { context, width: rect.width, height: rect.height };
     };
+    const view = (width, height) => {
+      const all = layers.flatMap((layer) => layer.points);
+      const xs = all.map((point) => point[0]);
+      const ys = all.map((point) => point[1]);
+      let minX = xs.length ? Math.min(...xs) : -20;
+      let maxX = xs.length ? Math.max(...xs) : 20;
+      let minY = ys.length ? Math.min(...ys) : -12;
+      let maxY = ys.length ? Math.max(...ys) : 12;
+      if (background?.width) {
+        const half = background.width / 2;
+        minX = Math.min(minX, (background.x || 0) - half);
+        maxX = Math.max(maxX, (background.x || 0) + half);
+      }
+      const rangeX = Math.max(20, maxX - minX);
+      const rangeY = Math.max(12, maxY - minY);
+      const scale = Math.min((width - 56) / rangeX, (height - 56) / rangeY);
+      return {
+        scale,
+        minX,
+        maxX,
+        minY,
+        maxY,
+        cx: (minX + maxX) / 2,
+        cy: (minY + maxY) / 2,
+        centerX: width / 2,
+        centerY: height / 2,
+      };
+    };
+    let currentView = null;
+    const toCanvas = (point, frame = currentView) => [
+      frame.centerX + (point[0] - frame.cx) * frame.scale,
+      frame.centerY - (point[1] - frame.cy) * frame.scale,
+    ];
+    const snap = (point) => {
+      if (!snapEnabled) return point;
+      return [
+        Math.round(point[0] / gridStep) * gridStep,
+        Math.round(point[1] / gridStep) * gridStep,
+      ];
+    };
+    const worldPoint = (event) => {
+      const rect = canvas.getBoundingClientRect();
+      const frame = view(rect.width, rect.height);
+      currentView = frame;
+      return snap([
+        (event.clientX - rect.left - frame.centerX) / frame.scale + frame.cx,
+        -(event.clientY - rect.top - frame.centerY) / frame.scale + frame.cy,
+      ]);
+    };
+
+    const drawScaleBar = (ctx, frame, width, height) => {
+      const candidates = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
+      const target = 82;
+      let mm = candidates[candidates.length - 1];
+      for (const candidate of candidates) {
+        if (candidate * frame.scale >= target) {
+          mm = candidate;
+          break;
+        }
+      }
+      const px = mm * frame.scale;
+      ctx.save();
+      ctx.strokeStyle = '#8b95a9';
+      ctx.fillStyle = '#8b95a9';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(18, height - 18);
+      ctx.lineTo(18 + px, height - 18);
+      ctx.moveTo(18, height - 23);
+      ctx.lineTo(18, height - 13);
+      ctx.moveTo(18 + px, height - 23);
+      ctx.lineTo(18 + px, height - 13);
+      ctx.stroke();
+      ctx.font = '10px Segoe UI, sans-serif';
+      ctx.fillText(`${mm} мм`, 18, height - 27);
+      ctx.restore();
+    };
+
     const draw = () => {
+      if (!canvas) return;
       const frame = resizeCanvas(canvas);
       const ctx = frame.context;
       const { width, height } = frame;
-      const xs = points.map((point) => point[0]);
-      const ys = points.map((point) => point[1]);
-      const rangeX = Math.max(20, Math.max(...xs, 10) - Math.min(...xs, -10));
-      const rangeY = Math.max(12, Math.max(...ys, 6) - Math.min(...ys, -6));
-      const scale = Math.min((width - 48) / rangeX, (height - 48) / rangeY);
-      const centerX = width / 2;
-      const centerY = height / 2;
-      const toCanvas = ([x, y]) => [centerX + x * scale, centerY - y * scale];
+      const v = view(width, height);
+      currentView = v;
       ctx.fillStyle = '#111722';
       ctx.fillRect(0, 0, width, height);
-      ctx.strokeStyle = '#293342';
+      if (background?.data && bgImage?.complete && background.visible !== false) {
+        const bgWidth = Math.max(1, Number(background.width) || 80);
+        const bgHeight = bgWidth * (bgImage.height / Math.max(1, bgImage.width));
+        const [left, top] = toCanvas([
+          (Number(background.x) || 0) - bgWidth / 2,
+          (Number(background.y) || 0) + bgHeight / 2,
+        ], v);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.05, Math.min(0.9, Number(background.opacity) || 0.45));
+        ctx.drawImage(bgImage, left, top, bgWidth * v.scale, bgHeight * v.scale);
+        ctx.restore();
+      }
+      const visibleStep = (() => {
+        let mm = Math.max(0.01, gridStep);
+        while (mm * v.scale < 8) mm *= 2;
+        return mm;
+      })();
+      const leftWorld = v.cx - v.centerX / v.scale;
+      const rightWorld = v.cx + (width - v.centerX) / v.scale;
+      const bottomWorld = v.cy - (height - v.centerY) / v.scale;
+      const topWorld = v.cy + v.centerY / v.scale;
       ctx.lineWidth = 1;
-      const gridStep = scale > 12 ? 1 : 5;
-      for (let x = centerX % (gridStep * scale); x < width; x += gridStep * scale) {
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
-      }
-      for (let y = centerY % (gridStep * scale); y < height; y += gridStep * scale) {
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
-      }
-      ctx.strokeStyle = '#61718a';
-      ctx.beginPath(); ctx.moveTo(0, centerY); ctx.lineTo(width, centerY); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(centerX, 0); ctx.lineTo(centerX, height); ctx.stroke();
-      if (points.length) {
+      for (let x = Math.floor(leftWorld / visibleStep) * visibleStep; x <= rightWorld; x += visibleStep) {
+        const px = toCanvas([x, 0], v)[0];
+        const major = Math.abs(x / visibleStep) % 5 < 1e-6;
+        ctx.strokeStyle = major ? '#344052' : '#252e3b';
         ctx.beginPath();
-        points.forEach((point, index) => {
-          const [x, y] = toCanvas(point);
-          if (!index) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        });
-        if (points.length > 2) ctx.closePath();
-        ctx.fillStyle = 'rgba(255, 138, 61, 0.13)';
-        if (points.length > 2) ctx.fill();
-        ctx.strokeStyle = '#ff9b55';
-        ctx.lineWidth = 2;
+        ctx.moveTo(px, 0);
+        ctx.lineTo(px, height);
         ctx.stroke();
-        points.forEach((point, index) => {
-          const [x, y] = toCanvas(point);
+      }
+      for (let y = Math.floor(bottomWorld / visibleStep) * visibleStep; y <= topWorld; y += visibleStep) {
+        const py = toCanvas([0, y], v)[1];
+        const major = Math.abs(y / visibleStep) % 5 < 1e-6;
+        ctx.strokeStyle = major ? '#344052' : '#252e3b';
+        ctx.beginPath();
+        ctx.moveTo(0, py);
+        ctx.lineTo(width, py);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#60718a';
+      ctx.beginPath();
+      ctx.moveTo(0, toCanvas([0, 0], v)[1]);
+      ctx.lineTo(width, toCanvas([0, 0], v)[1]);
+      ctx.moveTo(toCanvas([0, 0], v)[0], 0);
+      ctx.lineTo(toCanvas([0, 0], v)[0], height);
+      ctx.stroke();
+
+      const drawLayer = (layer, index) => {
+        const contour = roundedContour(layer.points, layer.radii, 6);
+        if (contour.length < 3) return;
+        const isActive = index === activeLayer;
+        const isSubtract = layer.op === 'subtract' || layer.op === 'inner';
+        ctx.beginPath();
+        contour.forEach((point, pointIndex) => {
+          const [x, y] = toCanvas(point, v);
+          if (!pointIndex) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = isActive
+          ? (isSubtract ? 'rgba(235, 105, 105, 0.2)' : 'rgba(255, 138, 61, 0.16)')
+          : (isSubtract ? 'rgba(235, 105, 105, 0.08)' : 'rgba(86, 199, 180, 0.06)');
+        ctx.fill();
+        ctx.strokeStyle = isActive ? (isSubtract ? '#ef8d8d' : '#ff9b55') : '#63768d';
+        ctx.lineWidth = isActive ? 2 : 1.2;
+        ctx.stroke();
+        if (!isActive) return;
+        layer.points.forEach((point, pointIndex) => {
+          const [x, y] = toCanvas(point, v);
           ctx.beginPath();
-          ctx.arc(x, y, index === selectedPoint ? 6 : 4.5, 0, Math.PI * 2);
-          ctx.fillStyle = index === selectedPoint ? '#ffffff' : '#4cc9b0';
+          ctx.arc(x, y, pointIndex === selectedPoint ? 6 : 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = pointIndex === selectedPoint ? '#ffffff' : '#4cc9b0';
           ctx.fill();
           ctx.strokeStyle = '#111722';
           ctx.lineWidth = 1.5;
           ctx.stroke();
           ctx.fillStyle = '#e9ecf2';
-          ctx.font = '11px Segoe UI, sans-serif';
-          ctx.fillText(String(index + 1), x + 7, y - 7);
+          ctx.font = '10px Segoe UI, sans-serif';
+          ctx.fillText(String(pointIndex + 1), x + 7, y - 7);
         });
+      };
+      layers.forEach((layer, index) => {
+        if (index !== activeLayer) drawLayer(layer, index);
+      });
+      if (layers[activeLayer]) drawLayer(layers[activeLayer], activeLayer);
+
+      if (measureMode && measureStart) {
+        const end = measureEnd || hoverMeasure;
+        if (end) {
+          const a = toCanvas(measureStart, v);
+          const b = toCanvas(end, v);
+          ctx.strokeStyle = '#8fe3d3';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(...a);
+          ctx.lineTo(...b);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          for (const point of [a, b]) {
+            ctx.beginPath();
+            ctx.arc(point[0], point[1], 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = '#8fe3d3';
+            ctx.fill();
+          }
+          const length = Math.hypot(end[0] - measureStart[0], end[1] - measureStart[1]);
+          const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 10];
+          const text = `${length.toFixed(2)} мм`;
+          ctx.font = '600 11px Segoe UI, sans-serif';
+          const metrics = ctx.measureText(text);
+          ctx.fillStyle = 'rgba(10, 15, 22, 0.88)';
+          ctx.fillRect(mid[0] - metrics.width / 2 - 6, mid[1] - 12, metrics.width + 12, 18);
+          ctx.fillStyle = '#8fe3d3';
+          ctx.fillText(text, mid[0] - metrics.width / 2, mid[1] + 1);
+          if (measureLabel) measureLabel.textContent = text;
+        } else if (measureLabel) {
+          measureLabel.textContent = 'выберите вторую точку';
+        }
+      } else if (measureLabel) {
+        measureLabel.textContent = '—';
       }
-      const fields = this.dom.modalBody.querySelectorAll('[data-sketch-axis]');
-      fields.forEach((input) => {
-        if (document.activeElement !== input && points[selectedPoint]) {
-          input.value = round(points[selectedPoint][Number(input.dataset.sketchAxis)], 2);
+      drawScaleBar(ctx, v, width, height);
+
+      const count = active()?.points.length || 0;
+      if (pointLabel) {
+        pointLabel.textContent = count
+          ? `Точка ${Math.min(selectedPoint + 1, count)} из ${count}`
+          : 'Нет выбранной точки';
+      }
+      this.dom.modalBody.querySelectorAll('[data-sketch-axis]').forEach((input) => {
+        const point = active()?.points[selectedPoint];
+        if (document.activeElement !== input && point) {
+          input.value = round(point[Number(input.dataset.sketchAxis)], 3);
         }
       });
-      pointLabel.textContent = points.length ? `Точка ${selectedPoint + 1} из ${points.length}` : 'Нет выбранной точки';
-      this.drawSketchPreview(preview, points);
+      if (radiusInput) {
+        radiusInput.value = round(Number(active()?.radii?.[selectedPoint]) || 0, 2);
+      }
+      this.drawSketchPreview(preview, layers, node);
+      if (info) {
+        try {
+          const polygons = resolveSketchPolygons(layers);
+          info.textContent = `Слоёв: ${layers.length} · итоговых контуров: ${polygons.length} · точек в слое: ${count}`;
+        } catch (error) {
+          info.textContent = `Ошибка булевой операции: ${error.message}`;
+        }
+      }
     };
-    const worldPoint = (event) => {
-      const rect = canvas.getBoundingClientRect();
-      const width = rect.width;
-      const height = rect.height;
-      const xs = points.map((point) => point[0]);
-      const ys = points.map((point) => point[1]);
-      const rangeX = Math.max(20, Math.max(...xs, 10) - Math.min(...xs, -10));
-      const rangeY = Math.max(12, Math.max(...ys, 6) - Math.min(...ys, -6));
-      const scale = Math.min((width - 48) / rangeX, (height - 48) / rangeY);
-      return [(event.clientX - rect.left - width / 2) / scale, -(event.clientY - rect.top - height / 2) / scale];
+
+    const updateLayerControls = () => {
+      if (!layerSelect) return;
+      layerSelect.innerHTML = layers
+        .map((layer, index) => `<option value="${index}" ${index === activeLayer ? 'selected' : ''}>Слой ${index + 1} · ${(opOptions.find(([value]) => value === layer.op) || [, layer.op])[1]}</option>`)
+        .join('');
+      opSelect.value = active()?.op || 'union';
+      clampSelection();
     };
+
     canvas.addEventListener('pointerdown', (event) => {
       const point = worldPoint(event);
-      const rect = canvas.getBoundingClientRect();
-      const width = rect.width;
-      const height = rect.height;
-      const xs = points.map((item) => item[0]);
-      const ys = points.map((item) => item[1]);
-      const scale = Math.min((width - 48) / Math.max(20, Math.max(...xs, 10) - Math.min(...xs, -10)), (height - 48) / Math.max(12, Math.max(...ys, 6) - Math.min(...ys, -6)));
-      const hit = points.findIndex((item) => Math.hypot((item[0] - point[0]) * scale, (item[1] - point[1]) * scale) < 12);
+      const frame = currentView;
+      if (measureMode) {
+        if (!measureStart || measureEnd) {
+          measureStart = point;
+          measureEnd = null;
+        } else {
+          measureEnd = point;
+        }
+        draw();
+        return;
+      }
+      const activePoints = active()?.points || [];
+      const hit = activePoints.findIndex((item) =>
+        Math.hypot(item[0] - point[0], item[1] - point[1]) * frame.scale < 12);
       if (hit < 0) {
-        points.push(point);
-        selectedPoint = points.length - 1;
+        activePoints.push(point);
+        active().radii[activePoints.length - 1] = 0;
+        selectedPoint = activePoints.length - 1;
       } else {
         selectedPoint = hit;
         dragging = true;
         canvas.setPointerCapture(event.pointerId);
       }
+      updateLayerControls();
       draw();
     });
     canvas.addEventListener('pointermove', (event) => {
-      if (!dragging || !points[selectedPoint]) return;
-      points[selectedPoint] = worldPoint(event);
-      draw();
+      if (measureMode) {
+        hoverMeasure = worldPoint(event);
+        draw();
+        return;
+      }
+      if (!dragging) return;
+      const point = worldPoint(event);
+      if (active()?.points[selectedPoint]) {
+        active().points[selectedPoint] = point;
+        draw();
+      }
     });
     canvas.addEventListener('pointerup', () => { dragging = false; });
+    canvas.addEventListener('pointerleave', () => {
+      if (!dragging) hoverMeasure = null;
+    });
+
+    layerSelect.addEventListener('change', () => {
+      activeLayer = Number(layerSelect.value) || 0;
+      selectedPoint = 0;
+      updateLayerControls();
+      draw();
+    });
+    opSelect.addEventListener('change', () => {
+      if (!active()) return;
+      active().op = opSelect.value;
+      updateLayerControls();
+      draw();
+    });
     this.dom.modalBody.querySelectorAll('[data-sketch-axis]').forEach((input) => {
       input.addEventListener('change', () => {
-        if (!points[selectedPoint]) return;
+        const point = active()?.points[selectedPoint];
+        if (!point) return;
         const value = Number(input.value);
         if (!Number.isFinite(value)) return;
-        points[selectedPoint][Number(input.dataset.sketchAxis)] = value;
+        point[Number(input.dataset.sketchAxis)] = value;
         draw();
       });
     });
-    this.dom.modalBody.querySelector('[data-sketch-reset]').addEventListener('click', () => {
-      points = [[-10, -6], [10, -6], [10, 6], [-10, 6]];
+    radiusInput?.addEventListener('change', () => {
+      if (!active()?.points[selectedPoint]) return;
+      active().radii[selectedPoint] = Math.max(0, Number(radiusInput.value) || 0);
+      draw();
+    });
+    this.dom.modalBody.querySelectorAll('[data-sketch-radius]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (!active()?.points[selectedPoint]) return;
+        active().radii[selectedPoint] = Number(button.dataset.sketchRadius) || 0;
+        draw();
+      });
+    });
+
+    this.dom.modalBody.querySelectorAll('[data-sketch-preset]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const preset = createSketchPreset(button.dataset.sketchPreset);
+        if (!preset) return;
+        layers.push(preset);
+        activeLayer = layers.length - 1;
+        selectedPoint = 0;
+        updateLayerControls();
+        draw();
+      });
+    });
+    this.dom.modalBody.querySelector('#sketch-add-layer').addEventListener('click', () => {
+      layers.push({
+        op: 'union',
+        points: [[-8, -6], [8, -6], [8, 6], [-8, 6]],
+        radii: [],
+      });
+      activeLayer = layers.length - 1;
       selectedPoint = 0;
+      updateLayerControls();
+      draw();
+    });
+    this.dom.modalBody.querySelector('#sketch-delete-layer').addEventListener('click', () => {
+      if (layers.length <= 1) {
+        this.toast('Оставьте хотя бы один слой', 'info');
+        return;
+      }
+      layers.splice(activeLayer, 1);
+      activeLayer = Math.max(0, Math.min(activeLayer, layers.length - 1));
+      selectedPoint = 0;
+      updateLayerControls();
+      draw();
+    });
+    this.dom.modalBody.querySelector('[data-sketch-reset]').addEventListener('click', () => {
+      if (!active()) return;
+      active().points = [[-20, -12], [20, -12], [20, 12], [-20, 12]];
+      active().radii = [0, 0, 0, 0];
+      active().op = active().op || 'union';
+      selectedPoint = 0;
+      updateLayerControls();
       draw();
     });
     this.dom.modalBody.querySelector('[data-sketch-delete]').addEventListener('click', () => {
-      if (points.length <= 3) {
+      if (!active() || active().points.length <= 3) {
         this.toast('В контуре должно остаться не менее трёх точек', 'info');
         return;
       }
-      points.splice(selectedPoint, 1);
-      selectedPoint = Math.min(selectedPoint, points.length - 1);
+      active().points.splice(selectedPoint, 1);
+      active().radii.splice(selectedPoint, 1);
+      selectedPoint = Math.min(selectedPoint, active().points.length - 1);
       draw();
     });
     this.dom.modalBody.querySelector('[data-sketch-clear]').addEventListener('click', () => {
-      points = [];
+      if (!active()) return;
+      active().points = [];
+      active().radii = [];
       selectedPoint = 0;
+      updateLayerControls();
       draw();
     });
+
+    this.dom.modalBody.querySelector('#sketch-snap').addEventListener('change', (event) => {
+      snapEnabled = event.target.checked;
+      draw();
+    });
+    this.dom.modalBody.querySelector('#sketch-grid-step').addEventListener('change', (event) => {
+      gridStep = Math.max(0.01, Math.min(1, Number(event.target.value) || 0.5));
+      event.target.value = gridStep;
+      draw();
+    });
+    measureButton.addEventListener('click', () => {
+      measureMode = !measureMode;
+      measureStart = null;
+      measureEnd = null;
+      hoverMeasure = null;
+      measureButton.classList.toggle('active', measureMode);
+      draw();
+    });
+
+    const bgFile = this.dom.modalBody.querySelector('#sketch-bg-file');
+    this.dom.modalBody.querySelector('#sketch-bg-upload').addEventListener('click', () => bgFile.click());
+    bgFile.addEventListener('change', () => {
+      const file = bgFile.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        background = {
+          data: String(reader.result),
+          width: Number(this.dom.modalBody.querySelector('#sketch-bg-width').value) || 80,
+          opacity: 0.45,
+          x: 0,
+          y: 0,
+          visible: true,
+        };
+        bgImage = new Image();
+        bgImage.onload = () => draw();
+        bgImage.src = background.data;
+        this.dom.modalBody.querySelector('#sketch-bg-visible').checked = true;
+        this.dom.modalBody.querySelector('#sketch-bg-opacity').value = '45';
+        draw();
+      };
+      reader.readAsDataURL(file);
+      bgFile.value = '';
+    });
+    const bgWidthInput = this.dom.modalBody.querySelector('#sketch-bg-width');
+    bgWidthInput.addEventListener('change', () => {
+      if (!background) return;
+      background.width = Math.max(1, Number(bgWidthInput.value) || 80);
+      draw();
+    });
+    const bgXInput = this.dom.modalBody.querySelector('#sketch-bg-x');
+    const bgYInput = this.dom.modalBody.querySelector('#sketch-bg-y');
+    bgXInput.addEventListener('change', () => {
+      if (!background) return;
+      background.x = Number(bgXInput.value) || 0;
+      draw();
+    });
+    bgYInput.addEventListener('change', () => {
+      if (!background) return;
+      background.y = Number(bgYInput.value) || 0;
+      draw();
+    });
+    this.dom.modalBody.querySelector('#sketch-bg-opacity').addEventListener('input', (event) => {
+      if (!background) return;
+      background.opacity = Math.max(0.05, Math.min(0.9, Number(event.target.value) / 100));
+      draw();
+    });
+    this.dom.modalBody.querySelector('#sketch-bg-visible').addEventListener('change', (event) => {
+      if (!background) return;
+      background.visible = event.target.checked;
+      draw();
+    });
+    this.dom.modalBody.querySelector('#sketch-bg-clear').addEventListener('click', () => {
+      background = null;
+      bgImage = null;
+      draw();
+    });
+
+    updateLayerControls();
     requestAnimationFrame(draw);
   }
 
-  drawSketchPreview(canvas, points) {
+  drawSketchPreview(canvas, layers, node) {
+    if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.round(rect.width * dpr));
@@ -1388,99 +1905,85 @@ export class App {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#111722';
     ctx.fillRect(0, 0, rect.width, rect.height);
-    if (points.length < 3) return;
-    const minX = Math.min(...points.map((point) => point[0]));
-    const maxX = Math.max(...points.map((point) => point[0]));
-    const minY = Math.min(...points.map((point) => point[1]));
-    const maxY = Math.max(...points.map((point) => point[1]));
-    const revolving = this.selected[0]?.params.operation === 'revolve';
-    const profileWidth = revolving
-      ? 2 * Math.max(Math.abs(minX), Math.abs(maxX))
-      : Math.max(1, maxX - minX);
-    const scale = Math.min((rect.width * 0.48) / profileWidth, (rect.height * 0.58) / Math.max(1, maxY - minY));
-    const depth = Math.max(10, Math.min(42, Number(this.selected[0]?.params.height) || 10)) * 0.55;
-    const centerX = rect.width / 2;
-    const centerY = rect.height / 2;
-    const project = ([x, y], back = false) => [
-      centerX + (x - (minX + maxX) / 2) * scale + (back ? depth : 0),
-      centerY - (y - (minY + maxY) / 2) * scale + (back ? -depth : depth),
-    ];
-    if (revolving) {
-      const slices = 40;
-      const sweep = Math.PI * 2 * Math.max(1, Math.min(360, Number(this.selected[0]?.params.angle) || 360)) / 360;
-      const heightCenter = (minY + maxY) / 2;
-      const projectRevolved = (point, angle) => {
-        const radius = point[0];
-        const x = radius * Math.cos(angle);
-        const z = radius * Math.sin(angle);
-        return [
-          centerX + (x - z) * scale * 0.72,
-          centerY - (point[1] - heightCenter) * scale + (x + z) * scale * 0.24,
-        ];
-      };
-      for (let pointIndex = 0; pointIndex < points.length; pointIndex += 1) {
-        const nextPoint = points[(pointIndex + 1) % points.length];
-        for (let slice = 0; slice < slices; slice += 1) {
-          const angleA = slice * sweep / slices;
-          const angleB = (slice + 1) * sweep / slices;
-          const corners = [
-            projectRevolved(points[pointIndex], angleA),
-            projectRevolved(nextPoint, angleA),
-            projectRevolved(nextPoint, angleB),
-            projectRevolved(points[pointIndex], angleB),
-          ];
-          ctx.beginPath();
-          corners.forEach((point, index) => {
-            if (!index) ctx.moveTo(...point); else ctx.lineTo(...point);
-          });
-          ctx.closePath();
-          const shade = Math.round(54 + 35 * Math.max(0, Math.cos(angleA)));
-          ctx.fillStyle = `rgb(${shade}, ${Math.round(shade * 0.77)}, ${Math.round(shade * 0.58)})`;
-          ctx.fill();
-          ctx.strokeStyle = '#ff9b55';
-          ctx.globalAlpha = 0.24;
-          ctx.stroke();
-          ctx.globalAlpha = 1;
-        }
-      }
-      ctx.strokeStyle = '#ff9b55';
-      ctx.lineWidth = 1.2;
-      for (let slice = 0; slice < slices; slice += 4) {
-        const angle = slice * sweep / slices;
-        ctx.beginPath();
-        points.forEach((point, index) => {
-          const projected = projectRevolved(point, angle);
-          if (!index) ctx.moveTo(...projected); else ctx.lineTo(...projected);
-        });
-        ctx.closePath();
-        ctx.globalAlpha = 0.6;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-      }
+    let polygons = [];
+    try {
+      polygons = resolveSketchPolygons(layers);
+    } catch (error) {
+      ctx.fillStyle = '#ef8d8d';
+      ctx.font = '12px Segoe UI, sans-serif';
+      ctx.fillText(error.message, 16, 28);
       return;
     }
-    const drawFace = (offset, fill) => {
+    if (!polygons.length) {
+      ctx.fillStyle = '#8b95a9';
+      ctx.font = '12px Segoe UI, sans-serif';
+      ctx.fillText('Итоговый контур пуст', 16, 28);
+      return;
+    }
+    const bounds = polygonBounds(polygons);
+    const height = Math.max(1, Number(node.params.height) || 10);
+    const scale = Math.min(
+      (rect.width * 0.56) / Math.max(1, bounds.width),
+      (rect.height * 0.56) / Math.max(1, bounds.height),
+    );
+    const centerX = rect.width / 2;
+    const centerY = rect.height / 2 + 10;
+    const depth = Math.max(8, Math.min(34, height * 0.9));
+    const project = ([x, y], back = false) => [
+      centerX + (x - (bounds.minX + bounds.maxX) / 2) * scale + (back ? depth : 0),
+      centerY - (y - (bounds.minY + bounds.maxY) / 2) * scale + (back ? -depth : depth),
+    ];
+    const path = (polygon, back = false) => {
       ctx.beginPath();
-      points.forEach((point, index) => {
-        const [x, y] = project(point, offset);
-        if (!index) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.closePath();
-      ctx.fillStyle = fill;
-      ctx.fill();
+      for (const ring of polygon) {
+        ring.forEach((point, index) => {
+          const [x, y] = project(point, back);
+          if (!index) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+      }
+    };
+    for (const polygon of polygons) {
+      path(polygon, true);
+      ctx.fillStyle = '#2c3545';
+      ctx.fill('evenodd');
+    }
+    for (const polygon of polygons) {
+      for (const ring of polygon) {
+        for (let index = 0; index < ring.length; index += 1) {
+          const a = project(ring[index]);
+          const b = project(ring[(index + 1) % ring.length]);
+          const c = project(ring[(index + 1) % ring.length], true);
+          const d = project(ring[index], true);
+          ctx.beginPath();
+          ctx.moveTo(...a);
+          ctx.lineTo(...b);
+          ctx.lineTo(...c);
+          ctx.lineTo(...d);
+          ctx.closePath();
+          ctx.fillStyle = '#3a4558';
+          ctx.fill();
+        }
+      }
+    }
+    for (const polygon of polygons) {
+      path(polygon, false);
+      ctx.fillStyle = node.params.operation === 'revolve' ? '#7a5a3e' : '#6d4a36';
+      ctx.fill('evenodd');
       ctx.strokeStyle = '#ff9b55';
       ctx.lineWidth = 1.5;
       ctx.stroke();
-    };
-    drawFace(true, '#384252');
-    for (let index = 0; index < points.length; index += 1) {
-      const a = project(points[index]);
-      const b = project(points[index], true);
-      ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b);
-      ctx.strokeStyle = '#ff9b55'; ctx.stroke();
     }
-    drawFace(false, '#6d4a36');
+    ctx.fillStyle = '#8b95a9';
+    ctx.font = '10px Segoe UI, sans-serif';
+    ctx.fillText(
+      node.params.operation === 'revolve' ? 'Профиль для вращения' : 'Итоговый контур для выдавливания',
+      14,
+      rect.height - 14,
+    );
   }
+
 
   copySelection() {
     if (!this.selected.length) return;
@@ -1706,6 +2209,16 @@ export class App {
 
   onInspectorChange(event) {
     const input = event.target;
+    if (input.id === 'opacity-slider') {
+      const node = this.selected[0];
+      if (!node) return;
+      node.opacity = Math.max(0.05, Math.min(1, Number(input.value) / 100));
+      this.viewer.updateNodeMaterial(node);
+      this.commit('Прозрачность');
+      this.markSaved();
+      this.scheduleAutosave();
+      return;
+    }
     if (input.matches('[data-detachable-lid]')) {
       this.setDetachableLid(this.selected[0], input.checked);
       return;
@@ -1774,6 +2287,15 @@ export class App {
 
   onInspectorInput(event) {
     const input = event.target;
+    if (input.id === 'opacity-slider') {
+      const node = this.selected[0];
+      if (!node) return;
+      node.opacity = Math.max(0.05, Math.min(1, Number(input.value) / 100));
+      const value = this.dom.inspector.querySelector('#opacity-value');
+      if (value) value.textContent = `${Math.round(node.opacity * 100)}%`;
+      this.viewer.updateNodeMaterial(node);
+      return;
+    }
     if (input.id === 'chamfer-smooth') {
       this.chamferSmooth = Math.max(1, Math.min(12, Math.round(Number(input.value) || 1)));
       const output = input.parentElement.querySelector('output');
@@ -1949,6 +2471,7 @@ export class App {
 
   resetProject() {
     this.setFaceMode(false);
+    this.toggleMeasure(false);
     for (const asset of this.assets.values()) asset.geometry.dispose();
     this.assets.clear();
     clearCsgCache();
@@ -1985,6 +2508,7 @@ export class App {
       this.expanded.clear();
       this.clipboard = null;
       this.setFaceMode(false);
+      this.toggleMeasure(false);
       clearCsgCache();
       this.history.reset(snapshotProject(this.project));
       this.viewer.updateBed();
@@ -2391,6 +2915,13 @@ export class App {
             ).join('')}
           </div>
         </div>
+        <div class="opacity-row">
+          <div class="toggle-label">
+            <strong>Прозрачность</strong>
+            <small id="opacity-value">${Math.round((node.opacity ?? 1) * 100)}%</small>
+          </div>
+          <input id="opacity-slider" type="range" min="5" max="100" step="1" value="${Math.round((node.opacity ?? 1) * 100)}" />
+        </div>
       </section>
 
       ${this.renderRotationControls()}
@@ -2572,7 +3103,7 @@ export class App {
         </div>`
         : '';
     const sketchHint = node.kind === 'sketch'
-      ? '<p class="form-hint">Для контура задайте координаты X,Y в мм, по одной точке на строку. Последняя точка автоматически соединяется с первой.</p>'
+      ? '<p class="form-hint">Редактор точек поддерживает сетку, фон, скругления Безье и несколько примитивов с булевыми операциями. Нажмите «Открыть редактор точек».</p>'
       : '';
 
     return `
@@ -2821,6 +3352,10 @@ export class App {
         event.preventDefault();
         this.toggleFaceMode();
         break;
+      case 'KeyM':
+        event.preventDefault();
+        this.toggleMeasure();
+        break;
       case 'KeyC':
         if (this.faceMode && this.faceSelections.length) {
           event.preventDefault();
@@ -2835,7 +3370,8 @@ export class App {
         }
         break;
       case 'Escape':
-        if (this.faceMode) this.setFaceMode(false);
+        if (this.viewer.measureMode) this.toggleMeasure(false);
+        else if (this.faceMode) this.setFaceMode(false);
         else if (this.selected.length) this.select([]);
         break;
       case 'Slash':

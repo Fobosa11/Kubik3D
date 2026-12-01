@@ -38,7 +38,7 @@ check(
   (await page.evaluate(() => window.kubik.csgEngine)) === 'manifold',
   await page.evaluate(() => window.kubik.csgEngine),
 );
-check('библиотека из 18 плиток', (await page.locator('.shape-tile').count()) === 18);
+check('библиотека из 38 плиток', (await page.locator('.shape-tile').count()) === 38);
 
 const layout = await page.evaluate(() => {
   const rects = {};

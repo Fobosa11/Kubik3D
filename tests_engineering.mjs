@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { initCsg } from './src/core/csg.js';
 import { createShapeNode, getBaseGeometry, metricThreadDimensions, THREAD_PRESETS } from './src/core/shapes.js';
 import { inspectModel, meshVolume } from './src/core/analysis.js';
 import { geometriesToBinarySTL } from './src/core/stl.js';
+
+await initCsg(fs.readFileSync('node_modules/manifold-3d/manifold.wasm'));
 
 const assets = new Map();
 const geometry = (kind, params = {}) => getBaseGeometry(

@@ -1,6 +1,6 @@
 {
   "name": "kubik3d",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "description": "Kubik3D — локальный 3D-редактор для подготовки моделей к 3D-печати",
@@ -12,7 +12,9 @@
     "start": "electron .",
     "test": "node tests/run.mjs"
   },
-  "dependencies": {},
+  "dependencies": {
+    "polygon-clipping": "0.15.7"
+  },
   "devDependencies": {
     "electron": "38.7.2",
     "electron-builder": "26.18.0",

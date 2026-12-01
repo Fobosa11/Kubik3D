@@ -109,6 +109,7 @@ export function createGroupFromSelection(project) {
     rot: [0, 0, 0],
     scale: [1, 1, 1],
     color: (nodes.find((n) => !n.isHole) || nodes[0]).color,
+    opacity: 1,
     isHole: nodes.every((n) => n.isHole),
     visible: true,
   };

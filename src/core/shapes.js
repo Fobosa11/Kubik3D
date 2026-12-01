@@ -4,6 +4,13 @@ import { Font } from 'three/addons/loaders/FontLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import fontData from '../assets/font-data.js';
 import { computeCreaseNormals } from './normals.js';
+import { isManifoldReady, unionSolids } from './csg.js';
+import {
+  roundedContour,
+  resolveSketchPolygons,
+  polygonsToShapes,
+  sketchLayers,
+} from './sketch.js';
 
 const font = new Font(fontData);
 
@@ -209,10 +216,10 @@ export const SHAPE_LIBRARY = [
     name: 'Скетч',
     hint: '2D-профиль: Extrude / Revolve',
     group: 'engineering',
-    defaults: { operation: 'extrude', profile: 'rectangle', width: 20, depth: 12, radius: 8, sides: 6, height: 10, angle: 360, axis: 'z', points: '0,0\n20,0\n20,10\n0,10' },
+    defaults: { operation: 'extrude', profile: 'rectangle', width: 20, depth: 12, radius: 8, sides: 6, height: 10, angle: 360, axis: 'z', points: '0,0\n20,0\n20,10\n0,10', layers: [], gridStep: 0.5, snapEnabled: true, background: null },
     fields: [
       { key: 'operation', label: 'Операция', kind: 'select', options: [{ value: 'extrude', label: 'Extrude — выдавливание' }, { value: 'revolve', label: 'Revolve — вращение' }] },
-      { key: 'profile', label: 'Замкнутый профиль', kind: 'select', options: [{ value: 'rectangle', label: 'Прямоугольник' }, { value: 'circle', label: 'Круг' }, { value: 'polygon', label: 'Правильный многоугольник' }, { value: 'contour', label: 'Контур из отрезков' }] },
+      { key: 'profile', label: 'Замкнутый профиль', kind: 'select', options: [{ value: 'rectangle', label: 'Прямоугольник' }, { value: 'circle', label: 'Круг' }, { value: 'polygon', label: 'Правильный многоугольник' }, { value: 'contour', label: 'Контур из отрезков' }, { value: 'layers', label: 'Несколько примитивов' }] },
       { key: 'width', label: 'Ширина профиля', unit: 'мм', min: 0.1, step: 1 },
       { key: 'depth', label: 'Глубина профиля', unit: 'мм', min: 0.1, step: 1 },
       { key: 'radius', label: 'Радиус круга', unit: 'мм', min: 0.1, step: 0.5 },
@@ -297,8 +304,8 @@ export const SHAPE_LIBRARY = [
   },
   {
     kind: 'quickConnect',
-    name: 'Быстросъём шланга',
-    hint: 'Полый штуцер с удерживающими кольцами',
+    name: 'Ёлочка для шланга',
+    hint: 'Штуцер-ёлочка для садового шланга',
     group: 'engineering',
     defaults: { diameter: 12, length: 28, wall: 1.5, barbCount: 3 },
     fields: [
@@ -337,7 +344,7 @@ export const SHAPE_LIBRARY = [
   {
     kind: 'bracket',
     name: 'Крепёжный уголок',
-    hint: 'L-образный уголок с параметрическими отверстиями',
+    hint: 'L-образный уголок, отверстия на полках',
     group: 'engineering',
     defaults: { width: 30, height: 30, length: 24, thickness: 3, holeDiameter: 4, holeCount: 2, holeSpacing: 12 },
     fields: [
@@ -969,10 +976,46 @@ function parseSketchContour(value) {
 }
 
 function buildSketch(p) {
-  const profile = ['circle', 'polygon', 'contour'].includes(p.profile) ? p.profile : 'rectangle';
+  const profile = ['circle', 'polygon', 'contour', 'layers'].includes(p.profile) ? p.profile : 'rectangle';
   const revolving = p.operation === 'revolve';
+  const layers = sketchLayers(p);
+  const layered = p.profile === 'layers' || layers.length > 1;
+
+  if (layered && !revolving) {
+    const polygons = resolveSketchPolygons(layers);
+    if (!polygons.length) throw new Error('Контур скетча пуст — проверьте булевы операции');
+    const shapes = polygonsToShapes(polygons);
+    const height = num(p, 'height', 10);
+    const geometry = new THREE.ExtrudeGeometry(shapes, {
+      depth: height,
+      bevelEnabled: false,
+      curveSegments: 32,
+      steps: 1,
+    });
+    geometry.translate(0, 0, -height / 2);
+    return geometry;
+  }
+
   const shape = new THREE.Shape();
-  if (profile === 'contour') {
+  let customShape = false;
+  if (layered && revolving) {
+    if (layers.length !== 1) {
+      throw new Error('Revolve поддерживает один контур; для нескольких слоёв используйте Extrude');
+    }
+    const points = roundedContour(layers[0].points, layers[0].radii, 8);
+    if (points.some((point) => point[0] <= 0)) {
+      throw new Error('Для Revolve точки профиля должны иметь положительный радиус X');
+    }
+    if (points.length < 3) throw new Error('Контур Revolve пуст');
+    shape.moveTo(points[0][0], points[0][1]);
+    for (let index = 1; index < points.length; index += 1) {
+      shape.lineTo(points[index][0], points[index][1]);
+    }
+    shape.closePath();
+    customShape = true;
+  }
+  if (!customShape) {
+    if (profile === 'contour') {
     const points = parseSketchContour(p.points);
     if (revolving && points.some((point) => point.x <= 0)) {
       throw new Error('Для Revolve точки профиля должны иметь положительный радиус X');
@@ -1013,6 +1056,7 @@ function buildSketch(p) {
     shape.lineTo(width / 2, depth / 2);
     shape.lineTo(-width / 2, depth / 2);
     shape.closePath();
+  }
   }
   if (!revolving) {
     const height = num(p, 'height', 10);
@@ -1320,6 +1364,7 @@ function buildBolt(p) {
   const headHeight = num(p, 'headHeight', 2.8, 1);
   const headRadius = Math.max(radius * 1.7, radius + 1);
   const profile = [
+    new THREE.Vector2(0, -length / 2),
     new THREE.Vector2(radius * 0.82, -length / 2),
     new THREE.Vector2(radius, -length / 2 + Math.min(0.6, length / 8)),
     new THREE.Vector2(radius, length / 2),
@@ -1387,34 +1432,67 @@ function buildBracket(p) {
   const height = num(p, 'height', 30);
   const length = num(p, 'length', 24);
   const thickness = Math.min(num(p, 'thickness', 3), width / 3, height / 3);
-  const shape = new THREE.Shape();
-  const outline = [
-    [-width / 2, -height / 2], [width / 2, -height / 2],
-    [width / 2, -height / 2 + thickness],
-    [-width / 2 + thickness, -height / 2 + thickness],
-    [-width / 2 + thickness, height / 2], [-width / 2, height / 2],
-  ];
-  shape.moveTo(...outline[0]);
-  outline.slice(1).forEach((point) => shape.lineTo(...point));
-  shape.closePath();
   const count = Math.max(1, Math.min(5, Math.round(num(p, 'holeCount', 2))));
-  const holeRadius = Math.min(num(p, 'holeDiameter', 4) / 2, thickness * 0.42);
+  const holeRadius = Math.min(
+    num(p, 'holeDiameter', 4) / 2,
+    Math.min(width, height, length) * 0.18,
+  );
   const spacing = num(p, 'holeSpacing', 12);
-  const centers = [];
-  const addMountHole = (x, y) => {
-    if (centers.some(([px, py]) => Math.hypot(px - x, py - y) < holeRadius * 2 + 0.1)) return;
-    centers.push([x, y]);
-    addCircleHole(shape, x, y, holeRadius);
-  };
-  const horizontalStep = count > 1 ? Math.min(spacing, (width - thickness) / (count - 1)) : 0;
-  const verticalStep = count > 1 ? Math.min(spacing, (height - thickness) / (count - 1)) : 0;
-  for (let i = 0; i < count; i += 1) {
-    const horizontalOffset = (i - (count - 1) / 2) * horizontalStep;
-    const verticalOffset = (i - (count - 1) / 2) * verticalStep;
-    addMountHole(horizontalOffset, -height / 2 + thickness / 2);
-    addMountHole(-width / 2 + thickness / 2, verticalOffset);
+  const usable = Math.max(0, length / 2 - thickness - holeRadius - 1);
+  const step = count > 1 ? Math.min(spacing, (usable * 2) / (count - 1)) : 0;
+  const holeZ = Array.from({ length: count }, (_, index) =>
+    (index - (count - 1) / 2) * step);
+
+  // Горизонтальная полка: отверстия сверлятся по нормали Y (через толщину).
+  const horizontal = new THREE.Shape();
+  horizontal.moveTo(-width / 2, -length / 2);
+  horizontal.lineTo(width / 2, -length / 2);
+  horizontal.lineTo(width / 2, length / 2);
+  horizontal.lineTo(-width / 2, length / 2);
+  horizontal.closePath();
+  // Вертикальная полка: отверстия по нормали X.
+  const vertical = new THREE.Shape();
+  vertical.moveTo(-length / 2, -height / 2);
+  vertical.lineTo(length / 2, -height / 2);
+  vertical.lineTo(length / 2, height / 2);
+  vertical.lineTo(-length / 2, height / 2);
+  vertical.closePath();
+  for (const z of holeZ) {
+    addCircleHole(horizontal, 0, z, holeRadius);
+    addCircleHole(vertical, z, 0, holeRadius);
   }
-  return extrudeCentered(shape, length);
+
+  const horizontalPlate = new THREE.ExtrudeGeometry(horizontal, {
+    depth: thickness,
+    bevelEnabled: false,
+    curveSegments: 40,
+  });
+  horizontalPlate.rotateX(Math.PI / 2);
+  horizontalPlate.translate(0, -height / 2 + thickness, 0);
+
+  const verticalPlate = new THREE.ExtrudeGeometry(vertical, {
+    depth: thickness,
+    bevelEnabled: false,
+    curveSegments: 40,
+  });
+  verticalPlate.rotateY(Math.PI / 2);
+  verticalPlate.translate(-width / 2, 0, 0);
+
+  if (isManifoldReady()) {
+    const unified = unionSolids(horizontalPlate, [verticalPlate]);
+    horizontalPlate.dispose();
+    verticalPlate.dispose();
+    if (unified) return unified;
+  }
+
+  const merged = mergeGeometries([horizontalPlate, verticalPlate], false);
+  if (!merged) {
+    verticalPlate.dispose();
+    return horizontalPlate;
+  }
+  horizontalPlate.dispose();
+  verticalPlate.dispose();
+  return merged;
 }
 
 function buildFlexHinge(p) {
@@ -1675,6 +1753,7 @@ export function createShapeNode(kind, overrides = {}) {
     rot: overrides.rot || [0, 0, 0],
     scale: overrides.scale || [1, 1, 1],
     color: overrides.color || '#f2a65a',
+    opacity: overrides.opacity ?? 1,
     isHole: Boolean(overrides.isHole),
     visible: overrides.visible !== false,
   };
@@ -1692,6 +1771,7 @@ export function createMeshNode(assetId, name, overrides = {}) {
     rot: overrides.rot || [0, 0, 0],
     scale: overrides.scale || [1, 1, 1],
     color: overrides.color || '#9fb4cf',
+    opacity: overrides.opacity ?? 1,
     isHole: Boolean(overrides.isHole),
     visible: overrides.visible !== false,
   };

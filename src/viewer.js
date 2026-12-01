@@ -118,6 +118,11 @@ export class Viewer {
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this._pointerDown = null;
+    this.measureMode = false;
+    this.measurePoints = [];
+    this.measureGroup = null;
+    this.measureMidpoint = null;
+    this.measureLabelElement = document.getElementById('measure-label');
 
     this.buildLights();
     this.buildEnvironment();
@@ -367,13 +372,14 @@ export class Viewer {
 
   createMaterial(node, phantom) {
     const hole = node.isHole || phantom;
+    const alpha = Math.max(0, Math.min(1, Number(node.opacity ?? 1)));
     if (hole) {
       return new THREE.MeshStandardMaterial({
         color: 0x91a3bd,
         roughness: 0.62,
         metalness: 0.02,
         transparent: true,
-        opacity: 0.3,
+        opacity: 0.3 * alpha,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
@@ -383,23 +389,41 @@ export class Viewer {
       roughness: 0.58,
       metalness: 0.03,
       flatShading: node.kind === 'mesh',
+      transparent: alpha < 0.999,
+      opacity: alpha,
+      depthWrite: alpha >= 0.999,
     });
   }
 
   updateMaterial(material, node, phantom) {
     const hole = node.isHole || phantom;
     const selected = this.app.project.selection.includes(node.id);
+    const alpha = Math.max(0, Math.min(1, Number(node.opacity ?? 1)));
     if (hole) {
       material.color.set(0x91a3bd);
-      material.opacity = selected ? 0.42 : 0.3;
+      material.transparent = true;
+      material.opacity = (selected ? 0.42 : 0.3) * alpha;
+      material.depthWrite = false;
       material.emissive.set(0x000000);
       return;
     }
     material.color.set(node.color || '#f2a65a');
     material.flatShading = node.kind === 'mesh';
+    const transparent = alpha < 0.999;
+    if (material.transparent !== transparent) {
+      material.transparent = transparent;
+      material.needsUpdate = true;
+    }
+    material.opacity = alpha;
+    material.depthWrite = alpha >= 0.999;
     material.emissive.set(selected ? ACCENT : 0x000000);
     material.emissiveIntensity = selected ? 0.2 : 0;
     material.roughness = selected ? 0.46 : 0.58;
+  }
+
+  updateNodeMaterial(node) {
+    const mesh = this.objects.get(node.id);
+    if (mesh) this.updateMaterial(mesh.material, node, false);
   }
 
   updateSelectionVisuals() {
@@ -625,6 +649,10 @@ export class Viewer {
       const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
       if (moved > 5) return;
       if (this.gizmo.dragging || this.gizmo.axis) return;
+      if (this.measureMode) {
+        this.pickMeasure(event);
+        return;
+      }
       this.pick(event);
     });
     dom.addEventListener('dblclick', (event) => {
@@ -652,6 +680,102 @@ export class Viewer {
     this.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
     return this.raycaster.intersectObjects(this.meshList, false);
+  }
+
+  setMeasureMode(active) {
+    this.measureMode = Boolean(active);
+    this.measurePoints = [];
+    this.clearMeasure();
+    this.canvas.style.cursor = this.measureMode ? 'crosshair' : '';
+    if (this.controls) this.controls.enableRotate = !this.measureMode;
+    if (this.gizmo) {
+      this.gizmo.enabled = !this.measureMode;
+      if (this.measureMode) this.gizmo.getHelper().visible = false;
+      else this.updateSelectionVisuals();
+    }
+  }
+
+  clearMeasure() {
+    if (this.measureGroup) {
+      this.scene.remove(this.measureGroup);
+      for (const child of this.measureGroup.children) {
+        child.geometry?.dispose();
+        child.material?.dispose();
+      }
+      this.measureGroup = null;
+    }
+    this.measureMidpoint = null;
+    if (this.measureLabelElement) {
+      this.measureLabelElement.classList.add('hidden');
+      this.measureLabelElement.textContent = '';
+    }
+  }
+
+  measurePoint(event) {
+    const hits = this.raycast(event);
+    for (const hit of hits) {
+      if (hit.point) return hit.point.clone();
+    }
+    const point = new THREE.Vector3();
+    const plane = new THREE.Plane(
+      new THREE.Vector3(0, 0, 1),
+      -this.app.project.workplane,
+    );
+    return this.raycaster.ray.intersectPlane(plane, point) ? point : null;
+  }
+
+  pickMeasure(event) {
+    const point = this.measurePoint(event);
+    if (!point) return;
+    if (this.measurePoints.length >= 2) {
+      this.measurePoints = [];
+      this.clearMeasure();
+    }
+    this.measurePoints.push(point);
+    if (this.measurePoints.length < 2) {
+      if (this.measureLabelElement) {
+        this.measureLabelElement.classList.remove('hidden');
+        this.measureLabelElement.textContent = 'выберите вторую точку';
+        this.measureMidpoint = point.clone();
+      }
+      return;
+    }
+    const [a, b] = this.measurePoints;
+    const distance = a.distanceTo(b);
+    const geometry = new THREE.BufferGeometry().setFromPoints([a, b]);
+    const line = new THREE.Line(
+      geometry,
+      new THREE.LineBasicMaterial({ color: 0x8fe3d3, depthTest: false }),
+    );
+    line.renderOrder = 30;
+    const group = new THREE.Group();
+    group.add(line);
+    for (const endpoint of [a, b]) {
+      const sphere = new THREE.Mesh(
+        new THREE.SphereGeometry(0.55, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0x8fe3d3, depthTest: false }),
+      );
+      sphere.position.copy(endpoint);
+      sphere.renderOrder = 31;
+      group.add(sphere);
+    }
+    this.scene.add(group);
+    this.measureGroup = group;
+    this.measureMidpoint = a.clone().add(b).multiplyScalar(0.5);
+    if (this.measureLabelElement) {
+      this.measureLabelElement.textContent = `${distance.toFixed(2)} мм`;
+      this.measureLabelElement.classList.remove('hidden');
+    }
+    this.updateMeasureLabel();
+  }
+
+  updateMeasureLabel() {
+    if (!this.measureLabelElement || !this.measureMidpoint) return;
+    const projected = this.measureMidpoint.clone().project(this.camera);
+    const rect = this.canvas.getBoundingClientRect();
+    const parent = this.canvas.parentElement.getBoundingClientRect();
+    this.measureLabelElement.style.left = `${rect.left - parent.left + (projected.x * 0.5 + 0.5) * rect.width}px`;
+    this.measureLabelElement.style.top = `${rect.top - parent.top + (-projected.y * 0.5 + 0.5) * rect.height}px`;
   }
 
   pick(event) {
@@ -898,6 +1022,7 @@ export class Viewer {
 
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    this.updateMeasureLabel();
 
     this.fpsFrames += 1;
     if (now - this.fpsTime > 600) {
