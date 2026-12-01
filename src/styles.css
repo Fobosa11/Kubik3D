@@ -536,6 +536,25 @@ svg {
   white-space: nowrap;
 }
 
+.field-row > input[type="number"] {
+  width: 108px;
+  height: 29px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.3);
+  padding: 0 8px;
+  text-align: right;
+}
+
+.param-check {
+  margin: 3px 0;
+  color: var(--text);
+}
+
+.param-check input {
+  accent-color: var(--accent);
+}
+
 .input-unit {
   display: flex;
   align-items: center;
@@ -1375,6 +1394,7 @@ input[type="range"] {
   text-align: left;
   font-family: "Cascadia Mono", "Consolas", monospace;
   line-height: 1.45;
+  color: var(--text);
 }
 
 .text-input:focus {
@@ -1869,6 +1889,98 @@ input[type="range"] {
 
 .modal-foot:empty {
   display: none;
+}
+
+.sketch-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(220px, 0.8fr);
+  gap: 16px;
+  color: var(--text);
+}
+
+.sketch-editor-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.sketch-editor-heading strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sketch-editor-heading span,
+.sketch-preview-pane p {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+#sketch-editor-canvas,
+#sketch-preview-canvas {
+  display: block;
+  width: 100%;
+  height: 350px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #111722;
+  touch-action: none;
+}
+
+#sketch-editor-canvas {
+  cursor: crosshair;
+}
+
+.sketch-editor-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.sketch-point-editor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.sketch-point-editor > span {
+  flex: 1;
+  color: var(--muted);
+}
+
+.sketch-point-editor label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+
+.sketch-point-editor input {
+  width: 72px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.3);
+  padding: 0 6px;
+  text-align: right;
+  color: var(--text);
+}
+
+.sketch-preview-pane p {
+  margin: 8px 0 0;
+}
+
+@media (max-width: 760px) {
+  .sketch-editor {
+    grid-template-columns: 1fr;
+  }
+
+  #sketch-editor-canvas,
+  #sketch-preview-canvas {
+    height: 260px;
+  }
 }
 
 .modal h3 {

@@ -80,6 +80,28 @@ for (const [kind, params] of [
   assert.ok(meshVolume(mesh) > 0, `${kind} имеет положительный объём`);
   watertight(mesh);
 }
+
+for (const [kind, params] of [
+  ['quickConnect', { diameter: 10, length: 26, barbCount: 4 }],
+  ['bolt', { preset: 'M5', diameter: 5, length: 24 }],
+  ['jar', { radius: 14, height: 30, lidSeparate: false }],
+  ['jar', { radius: 14, height: 30, lidSeparate: true }],
+  ['bracket', { holeCount: 3, holeSpacing: 10 }],
+  ['flexHinge', { slotCount: 10 }],
+  ['ventilation', { columns: 7, rows: 4 }],
+  ['cableGland', { diameter: 14, length: 18 }],
+  ['washer', { outerDiameter: 14, innerDiameter: 5, thickness: 2 }],
+  ['knob', { radius: 14, bore: 4, ribs: 16 }],
+  ['pipeClamp', { pipeDiameter: 18, wall: 3.5 }],
+  ['enclosure', { width: 32, depth: 26, height: 18, lidSeparate: true, vents: 4 }],
+  ['enclosureLid', { width: 32, depth: 26, vents: 4 }],
+  ['jarLid', { radius: 14 }],
+]) {
+  const mesh = geometry(kind, params);
+  assert.ok(meshVolume(mesh) > 0, `${kind} имеет положительный объём`);
+  watertight(mesh);
+}
+
 assert.throws(
   () => geometry('sketch', { profile: 'contour', points: '0,0\n10,10\n0,10\n10,0' }),
   /пересекает сам себя/,

@@ -14,7 +14,6 @@ import {
   createProject,
   deleteNodes,
   dropToWorkplane,
-  duplicateNodes,
   insertNodes,
   nodeBBox,
   restoreProject,
@@ -215,7 +214,7 @@ export class App {
         ${shapeIcon(def.kind, 30)}
         <span>${escapeHtml(def.name)}</span>
       </button>`;
-    const basic = SHAPE_LIBRARY.filter((def) => def.group !== 'engineering');
+    const basic = SHAPE_LIBRARY.filter((def) => def.group !== 'engineering' && def.group !== 'internal');
     const engineering = SHAPE_LIBRARY.filter((def) => def.group === 'engineering');
     this.dom.shapeGrid.innerHTML = `
       <div class="shape-group-title">Базовые</div>
@@ -269,6 +268,9 @@ export class App {
     dom.btnUngroup.addEventListener('click', () => this.ungroupSelection());
     dom.btnUndo.addEventListener('click', () => this.undo());
     dom.btnRedo.addEventListener('click', () => this.redo());
+    document.getElementById('btn-mirror-x').addEventListener('click', () => this.mirrorSelection(0));
+    document.getElementById('btn-mirror-y').addEventListener('click', () => this.mirrorSelection(1));
+    document.getElementById('btn-array').addEventListener('click', () => this.openArrayDialog());
 
     dom.modeSwitch.addEventListener('click', (event) => {
       const button = event.target.closest('[data-mode]');
@@ -983,10 +985,501 @@ export class App {
 
   duplicateSelection() {
     if (!this.selected.length) return;
-    duplicateNodes(this.project, this.project.selection, [8, 8, 0]);
+    this.cloneSelectionWithAccessories(this.selected, [8, 8, 0]);
     this.afterMutation({ geometry: true, label: 'Дублировать' });
     this.viewer.updateSelectionVisuals();
     this.renderAll();
+  }
+
+  cloneSelectionWithAccessories(nodes, offset) {
+    const copies = [];
+    const cloneById = new Map();
+    for (const node of nodes) {
+      const copy = cloneNode(node);
+      copy.pos = copy.pos.map((value, axis) => value + offset[axis]);
+      copies.push(copy);
+      cloneById.set(node.id, copy);
+    }
+    for (const copy of copies) {
+      if (copy.accessoryFor && cloneById.has(copy.accessoryFor)) {
+        copy.accessoryFor = cloneById.get(copy.accessoryFor).id;
+      } else if (copy.accessoryFor) {
+        delete copy.accessoryFor;
+      }
+    }
+    const selectedIds = new Set(nodes.map((node) => node.id));
+    for (const node of this.project.nodes) {
+      const parentCopy = cloneById.get(node.accessoryFor);
+      if (!parentCopy || selectedIds.has(node.id)) continue;
+      const accessory = cloneNode(node);
+      accessory.accessoryFor = parentCopy.id;
+      accessory.pos = accessory.pos.map((value, axis) => value + offset[axis]);
+      copies.push(accessory);
+    }
+    this.project.nodes.push(...copies);
+    this.project.selection = copies.map((node) => node.id);
+    return copies;
+  }
+
+  mirrorSelection(axis) {
+    const nodes = this.selected;
+    if (!nodes.length) {
+      this.toast('Сначала выберите объект', 'info');
+      return;
+    }
+    const { parent } = collectTree(this.project);
+    const bounds = new THREE.Box3();
+    for (const node of nodes) {
+      const box = new THREE.Box3();
+      nodeBBox(node, parent, this.assets, box);
+      bounds.union(box);
+    }
+    const center = bounds.getCenter(new THREE.Vector3()).getComponent(axis);
+    for (const node of nodes) {
+      node.pos[axis] = round(center * 2 - node.pos[axis], 4);
+      node.scale[axis] *= -1;
+    }
+    this.afterMutation({ geometry: false, label: axis === 0 ? 'Отражение по X' : 'Отражение по Y' });
+    this.viewer.updateSelectionVisuals();
+    this.renderAll();
+  }
+
+  openArrayDialog() {
+    if (!this.selected.length) {
+      this.toast('Сначала выберите объект', 'info');
+      return;
+    }
+    this.openModal({
+      title: 'Линейный массив',
+      width: '420px',
+      content: `
+        <p>Оригиналы останутся на месте. Укажите полное число экземпляров и смещение между ними.</p>
+        <div class="field-row"><label for="array-count">Экземпляров</label><input id="array-count" type="number" min="2" max="100" step="1" value="5" /></div>
+        <div class="field-row"><label for="array-spacing">Шаг между центрами</label><div class="input-unit"><input id="array-spacing" type="number" min="0.1" step="1" value="10" /><span>мм</span></div></div>
+        <div class="field-row"><label for="array-axis">Направление</label><select class="select" id="array-axis"><option value="0">X — горизонталь</option><option value="1">Y — глубина</option><option value="2">Z — высота</option></select></div>`,
+      actions: [
+        { label: 'Отмена', kind: 'ghost' },
+        {
+          label: 'Создать массив',
+          kind: 'primary',
+          onClick: () => {
+            const requestedCount = Number(document.getElementById('array-count').value);
+            if (!Number.isFinite(requestedCount)) {
+              this.toast('Укажите число экземпляров от 2 до 100', 'error');
+              return false;
+            }
+            const count = Math.max(2, Math.min(100, Math.round(requestedCount)));
+            const spacing = Number(document.getElementById('array-spacing').value);
+            const axis = Number(document.getElementById('array-axis').value);
+            if (!Number.isFinite(spacing) || spacing <= 0) {
+              this.toast('Шаг массива должен быть больше нуля', 'error');
+              return false;
+            }
+            const originals = [...this.selected];
+            const allCopies = [];
+            for (let index = 1; index < count; index += 1) {
+              allCopies.push(...this.cloneSelectionWithAccessories(originals, [0, 0, 0]));
+              const current = allCopies.slice(-this.project.selection.length);
+              for (const clone of current) clone.pos[axis] += spacing * index;
+            }
+            this.project.selection = [...originals.map((node) => node.id), ...allCopies.map((node) => node.id)];
+            this.afterMutation({ geometry: true, label: 'Линейный массив' });
+            this.viewer.updateSelectionVisuals();
+            this.renderAll();
+            return true;
+          },
+        },
+      ],
+    });
+  }
+
+  setDetachableLid(node, enabled) {
+    if (!node || !['enclosure', 'jar'].includes(node.kind)) return;
+    const existing = this.project.nodes.find((item) => item.accessoryFor === node.id);
+    node.params.lidSeparate = enabled;
+    if (enabled && !existing) {
+      const kind = node.kind === 'jar' ? 'jarLid' : 'enclosureLid';
+      const params = node.kind === 'jar'
+        ? { radius: node.params.radius, thickness: 2 }
+        : {
+          width: node.params.width,
+          depth: node.params.depth,
+          thickness: node.params.wall,
+          cornerRadius: node.params.cornerRadius,
+          vents: node.params.vents,
+          ventDiameter: node.params.ventDiameter,
+        };
+      const lid = createShapeNode(kind, { params });
+      lid.accessoryFor = node.id;
+      lid.name = this.uniqueName(node.kind === 'jar' ? 'Крышка банки' : 'Крышка корпуса');
+      lid.color = node.color;
+      const offset = node.kind === 'jar'
+        ? Number(node.params.height) / 2 + 1.1
+        : Number(node.params.height) / 2 + Number(node.params.wall) / 2 + 0.4;
+      lid.pos = [node.pos[0], node.pos[1], node.pos[2] + offset];
+      this.project.nodes.splice(this.project.nodes.indexOf(node) + 1, 0, lid);
+    } else if (!enabled && existing) {
+      deleteNodes(this.project, [existing.id]);
+    }
+    this.afterMutation({ geometry: true, label: enabled ? 'Отделить крышку' : 'Объединить крышку' });
+    this.viewer.updateSelectionVisuals();
+    this.renderAll();
+  }
+
+  syncDetachableLid(node) {
+    const lid = this.project.nodes.find((item) => item.accessoryFor === node.id);
+    if (!lid) return;
+    if (node.kind === 'jar') {
+      lid.params.radius = node.params.radius;
+      lid.pos = [node.pos[0], node.pos[1], node.pos[2] + Number(node.params.height) / 2 + 1.1];
+    } else {
+      Object.assign(lid.params, {
+        width: node.params.width,
+        depth: node.params.depth,
+        thickness: node.params.wall,
+        cornerRadius: node.params.cornerRadius,
+        vents: node.params.vents,
+        ventDiameter: node.params.ventDiameter,
+      });
+      lid.pos = [
+        node.pos[0],
+        node.pos[1],
+        node.pos[2] + Number(node.params.height) / 2 + Number(node.params.wall) / 2 + 0.4,
+      ];
+    }
+  }
+
+  openSketchEditor() {
+    const node = this.selected[0];
+    if (!node || node.kind !== 'sketch') return;
+    const params = node.params;
+    let points = [];
+    if (params.profile === 'contour') {
+      points = String(params.points || '')
+        .split(/[\n;]+/)
+        .map((row) => row.trim().split(/[,\s]+/).map(Number))
+        .filter((pair) => pair.length === 2 && pair.every(Number.isFinite));
+    } else if (params.profile === 'circle' || params.profile === 'polygon') {
+      const revolving = params.operation === 'revolve';
+      const radius = revolving ? Number(params.depth || 12) / 2 : Number(params.radius || 8);
+      const centerX = revolving ? Number(params.radius || 8) + radius : 0;
+      const segments = params.profile === 'circle'
+        ? 32
+        : Math.max(3, Math.min(64, Math.round(Number(params.sides) || 6)));
+      points = Array.from({ length: segments }, (_, index) => {
+        const angle = (index / segments) * Math.PI * 2;
+        return [centerX + radius * Math.cos(angle), radius * Math.sin(angle)];
+      });
+    } else if (params.operation === 'revolve') {
+      const inner = Number(params.radius || 8);
+      const outer = inner + Number(params.depth || 12);
+      const halfHeight = Number(params.width || 20) / 2;
+      points = [[inner, -halfHeight], [outer, -halfHeight], [outer, halfHeight], [inner, halfHeight]];
+    } else {
+      const width = Number(params.width || 20) / 2;
+      const depth = Number(params.depth || 12) / 2;
+      points = [[-width, -depth], [width, -depth], [width, depth], [-width, depth]];
+    }
+    if (points.length < 3) points = [[-10, -6], [10, -6], [10, 6], [-10, 6]];
+    let selectedPoint = 0;
+    let dragging = false;
+    const content = `
+      <div class="sketch-editor">
+        <div class="sketch-drawing">
+          <div class="sketch-editor-heading"><strong>Контур на плоскости XY</strong><span>Клик — точка · перетаскивание — изменить</span></div>
+          <canvas id="sketch-editor-canvas" aria-label="Редактор точек скетча"></canvas>
+          <div class="sketch-editor-tools">
+            <button class="btn tiny" data-sketch-reset>Прямоугольник 20 × 12</button>
+            <button class="btn tiny" data-sketch-delete>Удалить выбранную точку</button>
+            <button class="btn tiny" data-sketch-clear>Очистить контур</button>
+          </div>
+          <div class="sketch-point-editor">
+            <span id="sketch-point-label">Точка 1</span>
+            <label>X <input type="number" step="0.1" data-sketch-axis="0" /></label>
+            <label>Y <input type="number" step="0.1" data-sketch-axis="1" /></label>
+          </div>
+        </div>
+        <div class="sketch-preview-pane">
+          <div class="sketch-editor-heading"><strong>Предпросмотр модели</strong><span>${node.params.operation === 'revolve' ? 'Revolve' : 'Extrude'} · ${fmt(node.params.operation === 'revolve' ? node.params.angle || 360 : node.params.height || 10, 1)} ${node.params.operation === 'revolve' ? '°' : 'мм'}</span></div>
+          <canvas id="sketch-preview-canvas" aria-label="Предпросмотр выдавливания"></canvas>
+          <p>${node.params.operation === 'revolve' ? 'Показано вращение профиля вокруг выбранной оси.' : 'Замкнутый профиль выдавливается симметрично относительно плоскости XY.'}</p>
+        </div>
+      </div>`;
+    this.openModal({
+      title: 'Редактор скетча',
+      width: 'min(980px, calc(100vw - 32px))',
+      content,
+      actions: [
+        { label: 'Отмена', kind: 'ghost' },
+        {
+          label: 'Применить контур',
+          kind: 'primary',
+          onClick: () => {
+            if (points.length < 3) {
+              this.toast('Для замкнутого профиля нужно не менее трёх точек', 'error');
+              return false;
+            }
+            const previous = { profile: node.params.profile, points: node.params.points };
+            node.params.profile = 'contour';
+            node.params.points = points.map((point) => point.map((value) => round(value, 3)).join(',')).join('\n');
+            try {
+              getBaseGeometry(node, this.assets);
+            } catch (error) {
+              node.params.profile = previous.profile;
+              node.params.points = previous.points;
+              this.toast(`Контур не принят: ${error.message}`, 'error');
+              return false;
+            }
+            this.syncDetachableLid(node);
+            this.afterMutation({ geometry: true, label: 'Редактирование скетча' });
+            this.renderAll();
+            return true;
+          },
+        },
+      ],
+    });
+
+    const canvas = this.dom.modalBody.querySelector('#sketch-editor-canvas');
+    const preview = this.dom.modalBody.querySelector('#sketch-preview-canvas');
+    const pointLabel = this.dom.modalBody.querySelector('#sketch-point-label');
+    const resizeCanvas = (element) => {
+      const rect = element.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      element.width = Math.max(1, Math.round(rect.width * dpr));
+      element.height = Math.max(1, Math.round(rect.height * dpr));
+      const context = element.getContext('2d');
+      context.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { context, width: rect.width, height: rect.height };
+    };
+    const draw = () => {
+      const frame = resizeCanvas(canvas);
+      const ctx = frame.context;
+      const { width, height } = frame;
+      const xs = points.map((point) => point[0]);
+      const ys = points.map((point) => point[1]);
+      const rangeX = Math.max(20, Math.max(...xs, 10) - Math.min(...xs, -10));
+      const rangeY = Math.max(12, Math.max(...ys, 6) - Math.min(...ys, -6));
+      const scale = Math.min((width - 48) / rangeX, (height - 48) / rangeY);
+      const centerX = width / 2;
+      const centerY = height / 2;
+      const toCanvas = ([x, y]) => [centerX + x * scale, centerY - y * scale];
+      ctx.fillStyle = '#111722';
+      ctx.fillRect(0, 0, width, height);
+      ctx.strokeStyle = '#293342';
+      ctx.lineWidth = 1;
+      const gridStep = scale > 12 ? 1 : 5;
+      for (let x = centerX % (gridStep * scale); x < width; x += gridStep * scale) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+      }
+      for (let y = centerY % (gridStep * scale); y < height; y += gridStep * scale) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+      }
+      ctx.strokeStyle = '#61718a';
+      ctx.beginPath(); ctx.moveTo(0, centerY); ctx.lineTo(width, centerY); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(centerX, 0); ctx.lineTo(centerX, height); ctx.stroke();
+      if (points.length) {
+        ctx.beginPath();
+        points.forEach((point, index) => {
+          const [x, y] = toCanvas(point);
+          if (!index) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        if (points.length > 2) ctx.closePath();
+        ctx.fillStyle = 'rgba(255, 138, 61, 0.13)';
+        if (points.length > 2) ctx.fill();
+        ctx.strokeStyle = '#ff9b55';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        points.forEach((point, index) => {
+          const [x, y] = toCanvas(point);
+          ctx.beginPath();
+          ctx.arc(x, y, index === selectedPoint ? 6 : 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = index === selectedPoint ? '#ffffff' : '#4cc9b0';
+          ctx.fill();
+          ctx.strokeStyle = '#111722';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = '#e9ecf2';
+          ctx.font = '11px Segoe UI, sans-serif';
+          ctx.fillText(String(index + 1), x + 7, y - 7);
+        });
+      }
+      const fields = this.dom.modalBody.querySelectorAll('[data-sketch-axis]');
+      fields.forEach((input) => {
+        if (document.activeElement !== input && points[selectedPoint]) {
+          input.value = round(points[selectedPoint][Number(input.dataset.sketchAxis)], 2);
+        }
+      });
+      pointLabel.textContent = points.length ? `Точка ${selectedPoint + 1} из ${points.length}` : 'Нет выбранной точки';
+      this.drawSketchPreview(preview, points);
+    };
+    const worldPoint = (event) => {
+      const rect = canvas.getBoundingClientRect();
+      const width = rect.width;
+      const height = rect.height;
+      const xs = points.map((point) => point[0]);
+      const ys = points.map((point) => point[1]);
+      const rangeX = Math.max(20, Math.max(...xs, 10) - Math.min(...xs, -10));
+      const rangeY = Math.max(12, Math.max(...ys, 6) - Math.min(...ys, -6));
+      const scale = Math.min((width - 48) / rangeX, (height - 48) / rangeY);
+      return [(event.clientX - rect.left - width / 2) / scale, -(event.clientY - rect.top - height / 2) / scale];
+    };
+    canvas.addEventListener('pointerdown', (event) => {
+      const point = worldPoint(event);
+      const rect = canvas.getBoundingClientRect();
+      const width = rect.width;
+      const height = rect.height;
+      const xs = points.map((item) => item[0]);
+      const ys = points.map((item) => item[1]);
+      const scale = Math.min((width - 48) / Math.max(20, Math.max(...xs, 10) - Math.min(...xs, -10)), (height - 48) / Math.max(12, Math.max(...ys, 6) - Math.min(...ys, -6)));
+      const hit = points.findIndex((item) => Math.hypot((item[0] - point[0]) * scale, (item[1] - point[1]) * scale) < 12);
+      if (hit < 0) {
+        points.push(point);
+        selectedPoint = points.length - 1;
+      } else {
+        selectedPoint = hit;
+        dragging = true;
+        canvas.setPointerCapture(event.pointerId);
+      }
+      draw();
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (!dragging || !points[selectedPoint]) return;
+      points[selectedPoint] = worldPoint(event);
+      draw();
+    });
+    canvas.addEventListener('pointerup', () => { dragging = false; });
+    this.dom.modalBody.querySelectorAll('[data-sketch-axis]').forEach((input) => {
+      input.addEventListener('change', () => {
+        if (!points[selectedPoint]) return;
+        const value = Number(input.value);
+        if (!Number.isFinite(value)) return;
+        points[selectedPoint][Number(input.dataset.sketchAxis)] = value;
+        draw();
+      });
+    });
+    this.dom.modalBody.querySelector('[data-sketch-reset]').addEventListener('click', () => {
+      points = [[-10, -6], [10, -6], [10, 6], [-10, 6]];
+      selectedPoint = 0;
+      draw();
+    });
+    this.dom.modalBody.querySelector('[data-sketch-delete]').addEventListener('click', () => {
+      if (points.length <= 3) {
+        this.toast('В контуре должно остаться не менее трёх точек', 'info');
+        return;
+      }
+      points.splice(selectedPoint, 1);
+      selectedPoint = Math.min(selectedPoint, points.length - 1);
+      draw();
+    });
+    this.dom.modalBody.querySelector('[data-sketch-clear]').addEventListener('click', () => {
+      points = [];
+      selectedPoint = 0;
+      draw();
+    });
+    requestAnimationFrame(draw);
+  }
+
+  drawSketchPreview(canvas, points) {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#111722';
+    ctx.fillRect(0, 0, rect.width, rect.height);
+    if (points.length < 3) return;
+    const minX = Math.min(...points.map((point) => point[0]));
+    const maxX = Math.max(...points.map((point) => point[0]));
+    const minY = Math.min(...points.map((point) => point[1]));
+    const maxY = Math.max(...points.map((point) => point[1]));
+    const revolving = this.selected[0]?.params.operation === 'revolve';
+    const profileWidth = revolving
+      ? 2 * Math.max(Math.abs(minX), Math.abs(maxX))
+      : Math.max(1, maxX - minX);
+    const scale = Math.min((rect.width * 0.48) / profileWidth, (rect.height * 0.58) / Math.max(1, maxY - minY));
+    const depth = Math.max(10, Math.min(42, Number(this.selected[0]?.params.height) || 10)) * 0.55;
+    const centerX = rect.width / 2;
+    const centerY = rect.height / 2;
+    const project = ([x, y], back = false) => [
+      centerX + (x - (minX + maxX) / 2) * scale + (back ? depth : 0),
+      centerY - (y - (minY + maxY) / 2) * scale + (back ? -depth : depth),
+    ];
+    if (revolving) {
+      const slices = 40;
+      const sweep = Math.PI * 2 * Math.max(1, Math.min(360, Number(this.selected[0]?.params.angle) || 360)) / 360;
+      const heightCenter = (minY + maxY) / 2;
+      const projectRevolved = (point, angle) => {
+        const radius = point[0];
+        const x = radius * Math.cos(angle);
+        const z = radius * Math.sin(angle);
+        return [
+          centerX + (x - z) * scale * 0.72,
+          centerY - (point[1] - heightCenter) * scale + (x + z) * scale * 0.24,
+        ];
+      };
+      for (let pointIndex = 0; pointIndex < points.length; pointIndex += 1) {
+        const nextPoint = points[(pointIndex + 1) % points.length];
+        for (let slice = 0; slice < slices; slice += 1) {
+          const angleA = slice * sweep / slices;
+          const angleB = (slice + 1) * sweep / slices;
+          const corners = [
+            projectRevolved(points[pointIndex], angleA),
+            projectRevolved(nextPoint, angleA),
+            projectRevolved(nextPoint, angleB),
+            projectRevolved(points[pointIndex], angleB),
+          ];
+          ctx.beginPath();
+          corners.forEach((point, index) => {
+            if (!index) ctx.moveTo(...point); else ctx.lineTo(...point);
+          });
+          ctx.closePath();
+          const shade = Math.round(54 + 35 * Math.max(0, Math.cos(angleA)));
+          ctx.fillStyle = `rgb(${shade}, ${Math.round(shade * 0.77)}, ${Math.round(shade * 0.58)})`;
+          ctx.fill();
+          ctx.strokeStyle = '#ff9b55';
+          ctx.globalAlpha = 0.24;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+      ctx.strokeStyle = '#ff9b55';
+      ctx.lineWidth = 1.2;
+      for (let slice = 0; slice < slices; slice += 4) {
+        const angle = slice * sweep / slices;
+        ctx.beginPath();
+        points.forEach((point, index) => {
+          const projected = projectRevolved(point, angle);
+          if (!index) ctx.moveTo(...projected); else ctx.lineTo(...projected);
+        });
+        ctx.closePath();
+        ctx.globalAlpha = 0.6;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      return;
+    }
+    const drawFace = (offset, fill) => {
+      ctx.beginPath();
+      points.forEach((point, index) => {
+        const [x, y] = project(point, offset);
+        if (!index) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = '#ff9b55';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    };
+    drawFace(true, '#384252');
+    for (let index = 0; index < points.length; index += 1) {
+      const a = project(points[index]);
+      const b = project(points[index], true);
+      ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b);
+      ctx.strokeStyle = '#ff9b55'; ctx.stroke();
+    }
+    drawFace(false, '#6d4a36');
   }
 
   copySelection() {
@@ -1005,7 +1498,11 @@ export class App {
 
   deleteSelection() {
     if (!this.selected.length) return;
-    deleteNodes(this.project, this.project.selection);
+    const selectedIds = new Set(this.project.selection);
+    for (const node of this.project.nodes) {
+      if (selectedIds.has(node.accessoryFor)) selectedIds.add(node.id);
+    }
+    deleteNodes(this.project, [...selectedIds]);
     this.afterMutation({ geometry: true, label: 'Удалить' });
     this.viewer.updateSelectionVisuals();
     this.renderAll();
@@ -1128,6 +1625,10 @@ export class App {
       this.handleAction(actionButton.dataset.action);
       return;
     }
+    if (event.target.closest('[data-open-sketch-editor]')) {
+      this.openSketchEditor();
+      return;
+    }
     const colorButton = event.target.closest('[data-color]');
     if (colorButton) {
       this.setColor(colorButton.dataset.color);
@@ -1205,6 +1706,10 @@ export class App {
 
   onInspectorChange(event) {
     const input = event.target;
+    if (input.matches('[data-detachable-lid]')) {
+      this.setDetachableLid(this.selected[0], input.checked);
+      return;
+    }
     if (input.id === 'rotation-angle') {
       const angle = Number(input.value);
       if (Number.isFinite(angle) && angle !== 0) {
@@ -1302,7 +1807,7 @@ export class App {
     if (!Number.isFinite(value)) return;
     if (kind === 'pos') node.pos[axis] = value;
     else if (kind === 'rot') node.rot[axis] = value;
-    else if (kind === 'scale') node.scale[axis] = Math.max(0.005, value / 100);
+    else if (kind === 'scale') node.scale[axis] = Math.sign(value || 1) * Math.max(0.005, Math.abs(value / 100));
     this.commit('Преобразование');
     this.refresh({ geometry: false, all: false });
     this.renderInspector();
@@ -1344,6 +1849,11 @@ export class App {
       }
     }
     node.params[key] = value;
+    if (node.kind === 'bolt' && key === 'preset') {
+      const diameter = Number(String(value).slice(1));
+      if (Number.isFinite(diameter) && diameter > 0) node.params.diameter = diameter;
+    }
+    this.syncDetachableLid(node);
     bumpCsg();
     this.viewer.sync();
     if (commitFlag) {
@@ -1973,6 +2483,13 @@ export class App {
     const rows = def.fields
       .map((field) => {
         const value = node.params[field.key] ?? def.defaults[field.key];
+        if (field.kind === 'checkbox') {
+          return `
+            <label class="check-row param-check">
+              <input type="checkbox" data-detachable-lid data-param="${field.key}" ${value ? 'checked' : ''} />
+              <span>${field.label}</span>
+            </label>`;
+        }
         if (field.kind === 'range') {
           return `
             <div class="param-row range">
@@ -1993,6 +2510,7 @@ export class App {
             <div class="param-row text">
               <label>${field.label}</label>
               <textarea class="text-input param-textarea" data-param="${field.key}" rows="4">${escapeHtml(value)}</textarea>
+              <button class="btn tiny sketch-editor-open" type="button" data-open-sketch-editor>Открыть редактор точек</button>
             </div>`;
         }
         if (field.kind === 'select') {

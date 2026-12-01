@@ -192,13 +192,16 @@ export const SHAPE_LIBRARY = [
     name: 'Корпус с крышкой',
     hint: 'Скруглённая коробка и крышка',
     group: 'engineering',
-    defaults: { width: 30, depth: 24, height: 18, cornerRadius: 3, wall: 1.5 },
+    defaults: { width: 30, depth: 24, height: 18, cornerRadius: 3, wall: 1.5, lidSeparate: false, vents: 0, ventDiameter: 3 },
     fields: [
       { key: 'width', label: 'Ширина', unit: 'мм', min: 4, step: 1 },
       { key: 'depth', label: 'Глубина', unit: 'мм', min: 4, step: 1 },
       { key: 'height', label: 'Высота корпуса', unit: 'мм', min: 2, step: 1 },
       { key: 'cornerRadius', label: 'Радиус скругления', unit: 'мм', min: 0, step: 0.5 },
       { key: 'wall', label: 'Толщина стенки', unit: 'мм', min: 0.4, step: 0.2 },
+      { key: 'lidSeparate', label: 'Отделить крышку в объект', kind: 'checkbox' },
+      { key: 'vents', label: 'Рядов вентиляции', kind: 'range', min: 0, max: 6, step: 1 },
+      { key: 'ventDiameter', label: 'Диаметр вентиляции', unit: 'мм', min: 1, step: 0.5 },
     ],
   },
   {
@@ -291,6 +294,155 @@ export const SHAPE_LIBRARY = [
       },
       { key: 'segments', label: 'Гладкость', kind: 'range', min: 24, max: 96, step: 8 },
     ],
+  },
+  {
+    kind: 'quickConnect',
+    name: 'Быстросъём шланга',
+    hint: 'Полый штуцер с удерживающими кольцами',
+    group: 'engineering',
+    defaults: { diameter: 12, length: 28, wall: 1.5, barbCount: 3 },
+    fields: [
+      { key: 'diameter', label: 'Диаметр шланга', unit: 'мм', min: 4, step: 1 },
+      { key: 'length', label: 'Длина', unit: 'мм', min: 8, step: 1 },
+      { key: 'wall', label: 'Стенка', unit: 'мм', min: 0.6, step: 0.2 },
+      { key: 'barbCount', label: 'Зубцов штуцера', kind: 'range', min: 1, max: 6, step: 1 },
+    ],
+  },
+  {
+    kind: 'bolt',
+    name: 'Болт',
+    hint: 'Болт с шестигранной головкой, размер M2–M16',
+    group: 'engineering',
+    defaults: { preset: 'M4', diameter: 4, length: 20, headHeight: 2.8 },
+    fields: [
+      { key: 'preset', label: 'Стандарт', kind: 'select', options: ['M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8', 'M10', 'M12', 'M16'].map((value) => ({ value, label: value })) },
+      { key: 'diameter', label: 'Диаметр стержня', unit: 'мм', min: 1, step: 0.5 },
+      { key: 'length', label: 'Длина стержня', unit: 'мм', min: 2, step: 1 },
+      { key: 'headHeight', label: 'Высота головки', unit: 'мм', min: 1, step: 0.5 },
+    ],
+  },
+  {
+    kind: 'jar',
+    name: 'Банка',
+    hint: 'Полая банка с крышкой',
+    group: 'engineering',
+    defaults: { radius: 16, height: 32, wall: 1.2, lidSeparate: false },
+    fields: [
+      { key: 'radius', label: 'Радиус', unit: 'мм', min: 4, step: 1 },
+      { key: 'height', label: 'Высота банки', unit: 'мм', min: 8, step: 1 },
+      { key: 'wall', label: 'Толщина стенки', unit: 'мм', min: 0.6, step: 0.2 },
+      { key: 'lidSeparate', label: 'Отделить крышку в объект', kind: 'checkbox' },
+    ],
+  },
+  {
+    kind: 'bracket',
+    name: 'Крепёжный уголок',
+    hint: 'L-образный уголок с параметрическими отверстиями',
+    group: 'engineering',
+    defaults: { width: 30, height: 30, length: 24, thickness: 3, holeDiameter: 4, holeCount: 2, holeSpacing: 12 },
+    fields: [
+      { key: 'width', label: 'Ширина полки', unit: 'мм', min: 10, step: 1 },
+      { key: 'height', label: 'Высота полки', unit: 'мм', min: 10, step: 1 },
+      { key: 'length', label: 'Длина уголка', unit: 'мм', min: 8, step: 1 },
+      { key: 'thickness', label: 'Толщина', unit: 'мм', min: 1, step: 0.5 },
+      { key: 'holeDiameter', label: 'Диаметр отверстий', unit: 'мм', min: 1, step: 0.5 },
+      { key: 'holeCount', label: 'Отверстий на полку', kind: 'range', min: 1, max: 5, step: 1 },
+      { key: 'holeSpacing', label: 'Шаг отверстий', unit: 'мм', min: 4, step: 1 },
+    ],
+  },
+  {
+    kind: 'flexHinge',
+    name: 'Гибкий шарнир',
+    hint: 'Пластинчатый шарнир с гибкой зоной',
+    group: 'engineering',
+    defaults: { width: 28, length: 40, thickness: 1.2, slotWidth: 1, slotCount: 8 },
+    fields: [
+      { key: 'width', label: 'Ширина', unit: 'мм', min: 8, step: 1 },
+      { key: 'length', label: 'Длина', unit: 'мм', min: 16, step: 1 },
+      { key: 'thickness', label: 'Толщина', unit: 'мм', min: 0.4, step: 0.2 },
+      { key: 'slotWidth', label: 'Ширина прорези', unit: 'мм', min: 0.4, step: 0.2 },
+      { key: 'slotCount', label: 'Прорезей', kind: 'range', min: 2, max: 16, step: 1 },
+    ],
+  },
+  {
+    kind: 'ventilation',
+    name: 'Вентиляционная панель',
+    hint: 'Панель с настраиваемой решёткой отверстий',
+    group: 'engineering',
+    defaults: { width: 40, height: 30, thickness: 2, holeDiameter: 3, columns: 6, rows: 4 },
+    fields: [
+      { key: 'width', label: 'Ширина', unit: 'мм', min: 12, step: 1 },
+      { key: 'height', label: 'Высота', unit: 'мм', min: 12, step: 1 },
+      { key: 'thickness', label: 'Толщина', unit: 'мм', min: 0.8, step: 0.2 },
+      { key: 'holeDiameter', label: 'Диаметр отверстий', unit: 'мм', min: 1, step: 0.5 },
+      { key: 'columns', label: 'Колонки', kind: 'range', min: 2, max: 12, step: 1 },
+      { key: 'rows', label: 'Ряды', kind: 'range', min: 2, max: 10, step: 1 },
+    ],
+  },
+  {
+    kind: 'cableGland',
+    name: 'Кабельный ввод',
+    hint: 'Полый ввод с прижимной гайкой',
+    group: 'engineering',
+    defaults: { diameter: 12, length: 16, wall: 1.5 },
+    fields: [
+      { key: 'diameter', label: 'Внешний диаметр', unit: 'мм', min: 5, step: 1 },
+      { key: 'length', label: 'Длина', unit: 'мм', min: 6, step: 1 },
+      { key: 'wall', label: 'Толщина стенки', unit: 'мм', min: 0.6, step: 0.2 },
+    ],
+  },
+  {
+    kind: 'washer',
+    name: 'Шайба',
+    hint: 'Плоская шайба с отверстием',
+    group: 'engineering',
+    defaults: { outerDiameter: 12, innerDiameter: 4.5, thickness: 1.5 },
+    fields: [
+      { key: 'outerDiameter', label: 'Внешний диаметр', unit: 'мм', min: 3, step: 0.5 },
+      { key: 'innerDiameter', label: 'Отверстие', unit: 'мм', min: 1, step: 0.5 },
+      { key: 'thickness', label: 'Толщина', unit: 'мм', min: 0.3, step: 0.2 },
+    ],
+  },
+  {
+    kind: 'knob',
+    name: 'Ручка',
+    hint: 'Рифлёная поворотная ручка с отверстием',
+    group: 'engineering',
+    defaults: { radius: 12, height: 10, bore: 3, ribs: 12 },
+    fields: [
+      { key: 'radius', label: 'Радиус', unit: 'мм', min: 3, step: 1 },
+      { key: 'height', label: 'Высота', unit: 'мм', min: 3, step: 1 },
+      { key: 'bore', label: 'Отверстие', unit: 'мм', min: 0, step: 0.5 },
+      { key: 'ribs', label: 'Рифления', kind: 'range', min: 0, max: 32, step: 2 },
+    ],
+  },
+  {
+    kind: 'pipeClamp',
+    name: 'Хомут-кольцо',
+    hint: 'Кольцевой держатель трубы с заданным зазором',
+    group: 'engineering',
+    defaults: { pipeDiameter: 16, wall: 3, width: 24 },
+    fields: [
+      { key: 'pipeDiameter', label: 'Диаметр трубы', unit: 'мм', min: 4, step: 1 },
+      { key: 'wall', label: 'Толщина хомута', unit: 'мм', min: 1.2, step: 0.5 },
+      { key: 'width', label: 'Ширина', unit: 'мм', min: 8, step: 1 },
+    ],
+  },
+  {
+    kind: 'enclosureLid',
+    name: 'Крышка корпуса',
+    hint: 'Отдельная крышка корпуса РЭА',
+    group: 'internal',
+    defaults: { width: 30, depth: 24, thickness: 1.5, cornerRadius: 3 },
+    fields: [],
+  },
+  {
+    kind: 'jarLid',
+    name: 'Крышка банки',
+    hint: 'Отдельная крышка банки',
+    group: 'internal',
+    defaults: { radius: 16, thickness: 2 },
+    fields: [],
   },
 ];
 
@@ -989,17 +1141,351 @@ function buildEnclosure(p) {
   const body = new THREE.BufferGeometry();
   body.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   body.computeVertexNormals();
-  const lid = new THREE.BoxGeometry(width, depth, wall);
+  const lid = buildEnclosureLid({
+    width,
+    depth,
+    thickness: wall,
+    cornerRadius: radius,
+    vents: p.vents,
+    ventDiameter: p.ventDiameter,
+  });
   lid.translate(0, 0, zTop + wall / 2 + 0.4);
   lid.deleteAttribute('uv');
   const bodyFlat = body.index ? body.toNonIndexed() : body;
   const lidFlat = lid.index ? lid.toNonIndexed() : lid;
-  const combined = mergeGeometries([bodyFlat, lidFlat], false);
+  const combined = p.lidSeparate
+    ? bodyFlat.clone()
+    : mergeGeometries([bodyFlat, lidFlat], false);
   if (combined !== bodyFlat) body.dispose();
   if (combined !== lidFlat) lid.dispose();
   if (bodyFlat !== body) bodyFlat.dispose();
   if (lidFlat !== lid) lidFlat.dispose();
   return combined || new THREE.BoxGeometry(width, depth, height);
+}
+
+function addCircleHole(shape, x, y, radius, segments = 20) {
+  const points = [];
+  for (let i = segments - 1; i >= 0; i -= 1) {
+    const angle = (i / segments) * Math.PI * 2;
+    points.push(new THREE.Vector2(x + radius * Math.cos(angle), y + radius * Math.sin(angle)));
+  }
+  const hole = new THREE.Path();
+  hole.setFromPoints(points);
+  hole.closePath();
+  shape.holes.push(hole);
+}
+
+function extrudeCentered(shape, thickness) {
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: false,
+    curveSegments: 16,
+    steps: 1,
+  });
+  geometry.translate(0, 0, -thickness / 2);
+  return geometry;
+}
+
+function buildEnclosureLid(p) {
+  const shape = new THREE.Shape();
+  const width = num(p, 'width', 30);
+  const depth = num(p, 'depth', 24);
+  const points = roundedRectPoints(width, depth, Math.max(0, Number(p.cornerRadius) || 0));
+  shape.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i += 1) shape.lineTo(points[i].x, points[i].y);
+  shape.closePath();
+  const count = Math.max(0, Math.min(6, Math.round(Number(p.vents) || 0)));
+  const holeRadius = Math.max(0.5, Math.min(Number(p.ventDiameter) || 3, depth / 8)) / 2;
+  for (let row = 0; row < count; row += 1) {
+    const y = (row - (count - 1) / 2) * Math.min(4, depth / (count + 1));
+    for (let column = -2; column <= 2; column += 1) {
+      addCircleHole(shape, column * Math.min(5, width / 7), y, holeRadius, 16);
+    }
+  }
+  return extrudeCentered(shape, num(p, 'thickness', 1.5, 0.4));
+}
+
+function buildJar(p) {
+  const radius = num(p, 'radius', 16);
+  const height = num(p, 'height', 32);
+  const wall = Math.min(num(p, 'wall', 1.2, 0.4), radius * 0.4, height * 0.3);
+  const inner = radius - wall;
+  const bottom = wall;
+  const profile = [
+    new THREE.Vector2(radius, -height / 2),
+    new THREE.Vector2(radius, height / 2),
+    new THREE.Vector2(inner, height / 2),
+    new THREE.Vector2(inner, -height / 2 + bottom),
+    new THREE.Vector2(0, -height / 2 + bottom),
+    new THREE.Vector2(0, -height / 2),
+  ];
+  const geometry = latheProfile(profile, 48);
+  if (p.lidSeparate) return geometry;
+  const lid = buildJarLid({ radius, thickness: 2 });
+  lid.translate(0, 0, height / 2 + 1.1);
+  const a = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+  const b = lid.index ? lid.toNonIndexed() : lid.clone();
+  a.deleteAttribute('uv');
+  b.deleteAttribute('uv');
+  const result = mergeGeometries([a, b], false);
+  geometry.dispose();
+  lid.dispose();
+  a.dispose();
+  b.dispose();
+  if (!result) throw new Error('Не удалось собрать банку с крышкой');
+  return result;
+}
+
+function buildJarLid(p) {
+  const radius = num(p, 'radius', 16);
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, radius + 1, 0, Math.PI * 2, false);
+  return extrudeCentered(shape, num(p, 'thickness', 2, 0.5));
+}
+
+function buildQuickConnect(p) {
+  const radius = num(p, 'diameter', 12) / 2;
+  const inner = Math.max(1, radius - num(p, 'wall', 1.5, 0.4));
+  const length = num(p, 'length', 28);
+  const barbs = Math.max(1, Math.min(6, Math.round(num(p, 'barbCount', 3))));
+  const profile = [
+    new THREE.Vector2(inner, -length / 2),
+    new THREE.Vector2(radius, -length / 2),
+    new THREE.Vector2(radius, -length * 0.2),
+  ];
+  for (let i = 0; i < barbs; i += 1) {
+    const z = -length * 0.2 + ((length * 0.65) * i) / barbs;
+    profile.push(
+      new THREE.Vector2(radius * 1.25, z + length * 0.035),
+      new THREE.Vector2(radius, z + length * 0.09),
+    );
+  }
+  profile.push(
+    new THREE.Vector2(radius, length / 2),
+    new THREE.Vector2(inner, length / 2),
+    new THREE.Vector2(inner, -length / 2),
+  );
+  return latheProfile(profile, 48);
+}
+
+function latheProfile(profile, segments) {
+  const points = profile.map((point) => point.clone());
+  if (points.length > 2 && points[0].distanceToSquared(points[points.length - 1]) < 1e-12) {
+    points.pop();
+  }
+  const vertices = [];
+  const rings = points.map((point) => {
+    if (point.x <= 1e-8) {
+      const index = vertices.length / 3;
+      vertices.push(0, 0, point.y);
+      return { center: index };
+    }
+    const start = vertices.length / 3;
+    for (let i = 0; i < segments; i += 1) {
+      const angle = (i / segments) * Math.PI * 2;
+      vertices.push(point.x * Math.cos(angle), point.x * Math.sin(angle), point.y);
+    }
+    return { start };
+  });
+  const indices = [];
+  const addTriangle = (a, b, c) => indices.push(a, b, c);
+  for (let ring = 0; ring < rings.length; ring += 1) {
+    const first = rings[ring];
+    const second = rings[(ring + 1) % rings.length];
+    if (first.center !== undefined && second.center !== undefined) continue;
+    for (let i = 0; i < segments; i += 1) {
+      const next = (i + 1) % segments;
+      if (first.center !== undefined) {
+        addTriangle(first.center, second.start + next, second.start + i);
+      } else if (second.center !== undefined) {
+        addTriangle(first.start + i, first.start + next, second.center);
+      } else {
+        addTriangle(first.start + i, first.start + next, second.start + next);
+        addTriangle(first.start + i, second.start + next, second.start + i);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.rotateX(Math.PI / 2);
+  return geometry;
+}
+
+function buildBolt(p) {
+  const diameter = num(p, 'diameter', 4, 1);
+  const radius = diameter / 2;
+  const length = num(p, 'length', 20);
+  const headHeight = num(p, 'headHeight', 2.8, 1);
+  const headRadius = Math.max(radius * 1.7, radius + 1);
+  const profile = [
+    new THREE.Vector2(radius * 0.82, -length / 2),
+    new THREE.Vector2(radius, -length / 2 + Math.min(0.6, length / 8)),
+    new THREE.Vector2(radius, length / 2),
+    new THREE.Vector2(headRadius, length / 2),
+    new THREE.Vector2(headRadius, length / 2 + headHeight),
+    new THREE.Vector2(0, length / 2 + headHeight),
+  ];
+  return latheProfile(profile, 48);
+}
+
+function buildCableGland(p) {
+  const radius = num(p, 'diameter', 12) / 2;
+  const inner = Math.max(1, radius - num(p, 'wall', 1.5, 0.4));
+  const length = num(p, 'length', 16);
+  const profile = [
+    new THREE.Vector2(inner, -length / 2),
+    new THREE.Vector2(radius, -length / 2),
+    new THREE.Vector2(radius, -length * 0.2),
+    new THREE.Vector2(radius * 1.35, -length * 0.2),
+    new THREE.Vector2(radius * 1.35, length * 0.15),
+    new THREE.Vector2(radius * 1.05, length * 0.15),
+    new THREE.Vector2(radius * 1.05, length / 2),
+    new THREE.Vector2(inner, length / 2),
+    new THREE.Vector2(inner, -length / 2),
+  ];
+  return latheProfile(profile, 48);
+}
+
+function buildWasher(p) {
+  const outer = num(p, 'outerDiameter', 12) / 2;
+  const inner = Math.min(num(p, 'innerDiameter', 4.5) / 2, outer * 0.8);
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, outer, 0, Math.PI * 2, false);
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, inner, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+  return extrudeCentered(shape, num(p, 'thickness', 1.5));
+}
+
+function buildKnob(p) {
+  const radius = num(p, 'radius', 12);
+  const ribs = Math.max(0, Math.min(32, Math.round(Number(p.ribs) || 0)));
+  const outer = new THREE.Shape();
+  const points = Math.max(48, ribs * 4);
+  for (let i = 0; i < points; i += 1) {
+    const r = ribs && i % 4 === 0 ? radius * 1.05 : radius;
+    const angle = (i / points) * Math.PI * 2;
+    const x = r * Math.cos(angle);
+    const y = r * Math.sin(angle);
+    if (i === 0) outer.moveTo(x, y);
+    else outer.lineTo(x, y);
+  }
+  outer.closePath();
+  const bore = Math.max(0, Number(p.bore) || 0);
+  if (bore > 0) {
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, Math.min(bore / 2, radius * 0.8), 0, Math.PI * 2, true);
+    outer.holes.push(hole);
+  }
+  return extrudeCentered(outer, num(p, 'height', 10));
+}
+
+function buildBracket(p) {
+  const width = num(p, 'width', 30);
+  const height = num(p, 'height', 30);
+  const length = num(p, 'length', 24);
+  const thickness = Math.min(num(p, 'thickness', 3), width / 3, height / 3);
+  const shape = new THREE.Shape();
+  const outline = [
+    [-width / 2, -height / 2], [width / 2, -height / 2],
+    [width / 2, -height / 2 + thickness],
+    [-width / 2 + thickness, -height / 2 + thickness],
+    [-width / 2 + thickness, height / 2], [-width / 2, height / 2],
+  ];
+  shape.moveTo(...outline[0]);
+  outline.slice(1).forEach((point) => shape.lineTo(...point));
+  shape.closePath();
+  const count = Math.max(1, Math.min(5, Math.round(num(p, 'holeCount', 2))));
+  const holeRadius = Math.min(num(p, 'holeDiameter', 4) / 2, thickness * 0.42);
+  const spacing = num(p, 'holeSpacing', 12);
+  const centers = [];
+  const addMountHole = (x, y) => {
+    if (centers.some(([px, py]) => Math.hypot(px - x, py - y) < holeRadius * 2 + 0.1)) return;
+    centers.push([x, y]);
+    addCircleHole(shape, x, y, holeRadius);
+  };
+  const horizontalStep = count > 1 ? Math.min(spacing, (width - thickness) / (count - 1)) : 0;
+  const verticalStep = count > 1 ? Math.min(spacing, (height - thickness) / (count - 1)) : 0;
+  for (let i = 0; i < count; i += 1) {
+    const horizontalOffset = (i - (count - 1) / 2) * horizontalStep;
+    const verticalOffset = (i - (count - 1) / 2) * verticalStep;
+    addMountHole(horizontalOffset, -height / 2 + thickness / 2);
+    addMountHole(-width / 2 + thickness / 2, verticalOffset);
+  }
+  return extrudeCentered(shape, length);
+}
+
+function buildFlexHinge(p) {
+  const width = num(p, 'width', 28);
+  const length = num(p, 'length', 40);
+  const shape = new THREE.Shape();
+  shape.moveTo(-width / 2, -length / 2);
+  shape.lineTo(width / 2, -length / 2);
+  shape.lineTo(width / 2, length / 2);
+  shape.lineTo(-width / 2, length / 2);
+  shape.closePath();
+  const count = Math.max(2, Math.min(16, Math.round(num(p, 'slotCount', 8))));
+  const slot = Math.min(
+    num(p, 'slotWidth', 1),
+    width / 3,
+    (length / (count + 1)) * 0.72,
+  );
+  for (let i = 0; i < count; i += 1) {
+    const y = (i - (count - 1) / 2) * (length / (count + 1));
+    const hole = new THREE.Path();
+    const left = i % 2 === 0 ? -width * 0.44 : -width * 0.08;
+    const right = i % 2 === 0 ? width * 0.08 : width * 0.44;
+    hole.moveTo(left, y - slot / 2);
+    hole.lineTo(right, y - slot / 2);
+    hole.lineTo(right, y + slot / 2);
+    hole.lineTo(left, y + slot / 2);
+    hole.closePath();
+    shape.holes.push(hole);
+  }
+  return extrudeCentered(shape, num(p, 'thickness', 1.2, 0.4));
+}
+
+function buildVentilation(p) {
+  const width = num(p, 'width', 40);
+  const height = num(p, 'height', 30);
+  const shape = new THREE.Shape();
+  shape.moveTo(-width / 2, -height / 2);
+  shape.lineTo(width / 2, -height / 2);
+  shape.lineTo(width / 2, height / 2);
+  shape.lineTo(-width / 2, height / 2);
+  shape.closePath();
+  const columns = Math.max(2, Math.min(12, Math.round(num(p, 'columns', 6))));
+  const rows = Math.max(2, Math.min(10, Math.round(num(p, 'rows', 4))));
+  const holeRadius = Math.min(
+    num(p, 'holeDiameter', 3) / 2,
+    (width / (columns + 1)) * 0.42,
+    (height / (rows + 1)) * 0.42,
+  );
+  for (let row = 0; row < rows; row += 1) {
+    const y = (row - (rows - 1) / 2) * height / (rows + 1);
+    for (let column = 0; column < columns; column += 1) {
+      const x = (column - (columns - 1) / 2) * width / (columns + 1);
+      addCircleHole(shape, x, y, holeRadius, 16);
+    }
+  }
+  return extrudeCentered(shape, num(p, 'thickness', 2));
+}
+
+function buildPipeClamp(p) {
+  const radius = num(p, 'pipeDiameter', 16) / 2;
+  const wall = num(p, 'wall', 3, 0.8);
+  return buildTube({
+    outerRadius: radius + wall,
+    innerRadius: Math.max(radius * 0.35, radius),
+    height: num(p, 'width', 24),
+    sides: 48,
+  });
+}
+
+function buildEnclosureLidShape(p) {
+  return buildEnclosureLid(p);
 }
 
 function buildRoof(p) {
@@ -1158,6 +1644,18 @@ const BUILDERS = {
   gear: buildGear,
   spring: buildSpring,
   enclosure: buildEnclosure,
+  enclosureLid: buildEnclosureLidShape,
+  jar: buildJar,
+  jarLid: buildJarLid,
+  quickConnect: buildQuickConnect,
+  bolt: buildBolt,
+  bracket: buildBracket,
+  flexHinge: buildFlexHinge,
+  ventilation: buildVentilation,
+  cableGland: buildCableGland,
+  washer: buildWasher,
+  knob: buildKnob,
+  pipeClamp: buildPipeClamp,
   sketch: buildSketch,
   roof: buildRoof,
   roundroof: buildRoundRoof,
