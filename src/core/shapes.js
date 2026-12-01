@@ -161,6 +161,66 @@ export const SHAPE_LIBRARY = [
     ],
   },
   {
+    kind: 'gear',
+    name: 'Шестерня',
+    hint: 'Эвольвентная шестерня',
+    group: 'engineering',
+    defaults: { teeth: 20, module: 1, thickness: 6, bore: 4, pressureAngle: 20 },
+    fields: [
+      { key: 'teeth', label: 'Число зубьев', kind: 'range', min: 8, max: 100, step: 1 },
+      { key: 'module', label: 'Модуль', unit: 'мм', min: 0.2, step: 0.1 },
+      { key: 'thickness', label: 'Толщина', unit: 'мм', min: 0.2, step: 0.5 },
+      { key: 'bore', label: 'Отверстие', unit: 'мм', min: 0, step: 0.5 },
+    ],
+  },
+  {
+    kind: 'spring',
+    name: 'Пружина',
+    hint: 'Винтовая пружина',
+    group: 'engineering',
+    defaults: { diameter: 20, wire: 1.2, pitch: 3, turns: 6, segments: 12 },
+    fields: [
+      { key: 'diameter', label: 'Диаметр витка', unit: 'мм', min: 1, step: 0.5 },
+      { key: 'wire', label: 'Толщина сечения', unit: 'мм', min: 0.2, step: 0.1 },
+      { key: 'pitch', label: 'Шаг', unit: 'мм', min: 0.5, step: 0.1 },
+      { key: 'turns', label: 'Число витков', unit: '', min: 1, step: 0.5 },
+      { key: 'segments', label: 'Гладкость сечения', kind: 'range', min: 6, max: 24, step: 2 },
+    ],
+  },
+  {
+    kind: 'enclosure',
+    name: 'Корпус с крышкой',
+    hint: 'Скруглённая коробка и крышка',
+    group: 'engineering',
+    defaults: { width: 30, depth: 24, height: 18, cornerRadius: 3, wall: 1.5 },
+    fields: [
+      { key: 'width', label: 'Ширина', unit: 'мм', min: 4, step: 1 },
+      { key: 'depth', label: 'Глубина', unit: 'мм', min: 4, step: 1 },
+      { key: 'height', label: 'Высота корпуса', unit: 'мм', min: 2, step: 1 },
+      { key: 'cornerRadius', label: 'Радиус скругления', unit: 'мм', min: 0, step: 0.5 },
+      { key: 'wall', label: 'Толщина стенки', unit: 'мм', min: 0.4, step: 0.2 },
+    ],
+  },
+  {
+    kind: 'sketch',
+    name: 'Скетч',
+    hint: '2D-профиль: Extrude / Revolve',
+    group: 'engineering',
+    defaults: { operation: 'extrude', profile: 'rectangle', width: 20, depth: 12, radius: 8, sides: 6, height: 10, angle: 360, axis: 'z', points: '0,0\n20,0\n20,10\n0,10' },
+    fields: [
+      { key: 'operation', label: 'Операция', kind: 'select', options: [{ value: 'extrude', label: 'Extrude — выдавливание' }, { value: 'revolve', label: 'Revolve — вращение' }] },
+      { key: 'profile', label: 'Замкнутый профиль', kind: 'select', options: [{ value: 'rectangle', label: 'Прямоугольник' }, { value: 'circle', label: 'Круг' }, { value: 'polygon', label: 'Правильный многоугольник' }, { value: 'contour', label: 'Контур из отрезков' }] },
+      { key: 'width', label: 'Ширина профиля', unit: 'мм', min: 0.1, step: 1 },
+      { key: 'depth', label: 'Глубина профиля', unit: 'мм', min: 0.1, step: 1 },
+      { key: 'radius', label: 'Радиус круга', unit: 'мм', min: 0.1, step: 0.5 },
+      { key: 'sides', label: 'Сторон полигона', kind: 'range', min: 3, max: 64, step: 1 },
+      { key: 'height', label: 'Высота Extrude', unit: 'мм', min: 0.1, step: 1 },
+      { key: 'angle', label: 'Угол Revolve', unit: '°', min: 1, max: 360, step: 1 },
+      { key: 'axis', label: 'Ось Revolve', kind: 'select', options: [{ value: 'z', label: 'Z' }, { value: 'x', label: 'X' }] },
+      { key: 'points', label: 'Точки контура (X,Y; мм)', kind: 'textarea' },
+    ],
+  },
+  {
     kind: 'roof',
     name: 'Крыша',
     hint: 'Двускатная крыша',
@@ -196,7 +256,7 @@ export const SHAPE_LIBRARY = [
       segments: 48,
       family: 'metric',
       fit: 'external',
-      allowance: 0,
+      clearance: 0.2,
     },
     presets: 'thread',
     fields: [
@@ -222,11 +282,11 @@ export const SHAPE_LIBRARY = [
         ],
       },
       {
-        key: 'allowance',
-        label: 'Припуск',
+        key: 'clearance',
+        label: 'Зазор печати',
         unit: 'мм',
-        min: -1,
-        max: 1,
+        min: 0.1,
+        max: 0.4,
         step: 0.05,
       },
       { key: 'segments', label: 'Гладкость', kind: 'range', min: 24, max: 96, step: 8 },
@@ -244,8 +304,14 @@ export const THREAD_PRESETS = [
   { group: 'metric', label: 'M8', diameter: 8, pitch: 1.25, family: 'metric' },
   { group: 'metric', label: 'M10', diameter: 10, pitch: 1.5, family: 'metric' },
   { group: 'metric', label: 'M12', diameter: 12, pitch: 1.75, family: 'metric' },
+  { group: 'metric', label: 'M14', diameter: 14, pitch: 2.0, family: 'metric' },
   { group: 'metric', label: 'M16', diameter: 16, pitch: 2.0, family: 'metric' },
+  { group: 'metric', label: 'M18', diameter: 18, pitch: 2.5, family: 'metric' },
   { group: 'metric', label: 'M20', diameter: 20, pitch: 2.5, family: 'metric' },
+  { group: 'metric', label: 'M22', diameter: 22, pitch: 2.5, family: 'metric' },
+  { group: 'metric', label: 'M24', diameter: 24, pitch: 3.0, family: 'metric' },
+  { group: 'metric', label: 'M27', diameter: 27, pitch: 3.0, family: 'metric' },
+  { group: 'metric', label: 'M30', diameter: 30, pitch: 3.5, family: 'metric' },
   { group: 'pipe', label: 'G1/8"', diameter: 9.728, pitch: 0.907, family: 'pipe' },
   { group: 'pipe', label: 'G1/4"', diameter: 13.157, pitch: 1.337, family: 'pipe' },
   { group: 'pipe', label: 'G3/8"', diameter: 16.662, pitch: 1.337, family: 'pipe' },
@@ -253,6 +319,19 @@ export const THREAD_PRESETS = [
   { group: 'pipe', label: 'G3/4"', diameter: 26.441, pitch: 1.814, family: 'pipe' },
   { group: 'pipe', label: 'G1"', diameter: 33.249, pitch: 2.309, family: 'pipe' },
 ];
+
+export function metricThreadDimensions(diameter, pitch, fit = 'external') {
+  const majorDiameter = Number(diameter);
+  const threadPitch = Number(pitch);
+  if (!Number.isFinite(majorDiameter) || majorDiameter <= 0 ||
+      !Number.isFinite(threadPitch) || threadPitch <= 0) {
+    throw new RangeError('Диаметр и шаг резьбы должны быть положительными числами');
+  }
+  const pitchDiameter = majorDiameter - 0.6495190528 * threadPitch;
+  const minorDiameter = majorDiameter -
+    (fit === 'internal' ? 1.0825317547 : 1.226869) * threadPitch;
+  return { majorDiameter, pitchDiameter, minorDiameter, profileAngle: 60 };
+}
 
 export const SHAPE_DEFS = Object.fromEntries(SHAPE_LIBRARY.map((d) => [d.kind, d]));
 
@@ -592,6 +671,337 @@ function buildStar(p) {
   return geometry;
 }
 
+function buildGear(p) {
+  const teeth = Math.max(8, Math.min(100, Math.round(num(p, 'teeth', 20, 8))));
+  const module = num(p, 'module', 1, 0.2);
+  const pitchRadius = teeth * module / 2;
+  const rootRadius = Math.max(module * 0.2, pitchRadius - 1.25 * module);
+  const outerRadius = pitchRadius + module;
+  const pressure = 20 * Math.PI / 180;
+  const baseRadius = pitchRadius * Math.cos(pressure);
+  const involute = (radius) => {
+    const ratio = Math.max(1, radius / baseRadius);
+    const angle = Math.sqrt(ratio * ratio - 1);
+    return angle - Math.acos(1 / ratio);
+  };
+  const flankAngle = (radius) =>
+    Math.max(0.005, Math.PI / (2 * teeth) - involute(Math.max(baseRadius, radius)) + involute(pitchRadius));
+  const outline = [];
+  const addPolar = (radius, angle) => outline.push(new THREE.Vector2(radius * Math.cos(angle), radius * Math.sin(angle)));
+  const flankSteps = 5;
+  for (let tooth = 0; tooth < teeth; tooth += 1) {
+    const center = tooth * Math.PI * 2 / teeth;
+    addPolar(rootRadius, center - flankAngle(rootRadius));
+    for (let i = 0; i <= flankSteps; i += 1) {
+      const t = i / flankSteps;
+      const radius = Math.max(rootRadius, baseRadius) + (outerRadius - Math.max(rootRadius, baseRadius)) * t;
+      addPolar(radius, center - flankAngle(radius));
+    }
+    for (let i = 0; i <= 4; i += 1) {
+      const angle = -flankAngle(outerRadius) + (2 * flankAngle(outerRadius) * i) / 4;
+      addPolar(outerRadius, center + angle);
+    }
+    for (let i = flankSteps; i >= 0; i -= 1) {
+      const t = i / flankSteps;
+      const radius = Math.max(rootRadius, baseRadius) + (outerRadius - Math.max(rootRadius, baseRadius)) * t;
+      addPolar(radius, center + flankAngle(radius));
+    }
+    addPolar(rootRadius, center + flankAngle(rootRadius));
+  }
+  const shape = new THREE.Shape(outline);
+  const bore = Math.max(0, Number(p.bore) || 0);
+  if (bore > 0) {
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, Math.min(bore / 2, rootRadius * 0.95), 0, Math.PI * 2, true);
+    shape.holes.push(hole);
+  }
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: num(p, 'thickness', 6, 0.2),
+    bevelEnabled: false,
+    curveSegments: 16,
+    steps: 1,
+  });
+  geometry.translate(0, 0, -num(p, 'thickness', 6, 0.2) / 2);
+  return geometry;
+}
+
+function buildSpring(p) {
+  const radius = num(p, 'diameter', 20) / 2;
+  const wireRadius = num(p, 'wire', 1.2) / 2;
+  const pitch = Math.max(num(p, 'pitch', 3), wireRadius * 2.05);
+  const turns = num(p, 'turns', 6);
+  const along = Math.max(32, Math.ceil(turns * 32));
+  const around = Math.max(6, Math.round(num(p, 'segments', 12, 6)));
+  const points = [];
+  for (let i = 0; i <= along; i += 1) {
+    const t = i / along;
+    const angle = t * turns * Math.PI * 2;
+    points.push(new THREE.Vector3(radius * Math.cos(angle), radius * Math.sin(angle), (t - 0.5) * turns * pitch));
+  }
+  const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
+  const frames = curve.computeFrenetFrames(along, false);
+  const positions = [];
+  const indices = [];
+  for (let i = 0; i <= along; i += 1) {
+    const center = points[i];
+    for (let j = 0; j < around; j += 1) {
+      const angle = j * Math.PI * 2 / around;
+      const vertex = center.clone()
+        .addScaledVector(frames.normals[i], wireRadius * Math.cos(angle))
+        .addScaledVector(frames.binormals[i], wireRadius * Math.sin(angle));
+      positions.push(vertex.x, vertex.y, vertex.z);
+    }
+  }
+  for (let i = 0; i < along; i += 1) {
+    for (let j = 0; j < around; j += 1) {
+      const next = (j + 1) % around;
+      const a = i * around + j;
+      const b = i * around + next;
+      const c = (i + 1) * around + next;
+      const d = (i + 1) * around + j;
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+  const startCenter = positions.length / 3;
+  positions.push(...points[0].toArray());
+  const endCenter = positions.length / 3;
+  positions.push(...points[along].toArray());
+  for (let j = 0; j < around; j += 1) {
+    const next = (j + 1) % around;
+    indices.push(startCenter, next, j);
+    const end = along * around;
+    indices.push(endCenter, end + j, end + next);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function parseSketchContour(value) {
+  const rows = String(value || '').split(/[\n;]+/).map((row) => row.trim()).filter(Boolean);
+  const points = rows.map((row) => {
+    const pair = row.split(/[,\s]+/).filter(Boolean).map(Number);
+    if (pair.length !== 2 || !pair.every(Number.isFinite)) {
+      throw new Error('В скетче укажите по две координаты X,Y в каждой строке');
+    }
+    return new THREE.Vector2(pair[0], pair[1]);
+  });
+  if (points.length > 2 && points[0].distanceToSquared(points[points.length - 1]) < 1e-12) points.pop();
+  if (points.length < 3) throw new Error('Замкнутый скетч должен содержать не менее трёх точек');
+  for (let i = 0; i < points.length; i += 1) {
+    if (points[i].distanceToSquared(points[(i + 1) % points.length]) < 1e-12) {
+      throw new Error('В скетче есть совпадающие соседние точки');
+    }
+  }
+  const orient = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    for (let j = i + 1; j < points.length; j += 1) {
+      if (j === i || j === (i + 1) % points.length || (j + 1) % points.length === i) continue;
+      const c = points[j];
+      const d = points[(j + 1) % points.length];
+      if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) {
+        throw new Error('Контур скетча пересекает сам себя');
+      }
+    }
+  }
+  const area = points.reduce((sum, point, index) => {
+    const next = points[(index + 1) % points.length];
+    return sum + point.x * next.y - next.x * point.y;
+  }, 0);
+  if (Math.abs(area) < 1e-8) throw new Error('Площадь скетча должна быть больше нуля');
+  return points;
+}
+
+function buildSketch(p) {
+  const profile = ['circle', 'polygon', 'contour'].includes(p.profile) ? p.profile : 'rectangle';
+  const revolving = p.operation === 'revolve';
+  const shape = new THREE.Shape();
+  if (profile === 'contour') {
+    const points = parseSketchContour(p.points);
+    if (revolving && points.some((point) => point.x <= 0)) {
+      throw new Error('Для Revolve точки профиля должны иметь положительный радиус X');
+    }
+    shape.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i += 1) shape.lineTo(points[i].x, points[i].y);
+    shape.closePath();
+  } else if (revolving && profile === 'rectangle') {
+    const innerRadius = num(p, 'radius', 8);
+    const outerRadius = innerRadius + num(p, 'depth', 12);
+    const halfHeight = num(p, 'width', 20) / 2;
+    shape.moveTo(innerRadius, -halfHeight);
+    shape.lineTo(outerRadius, -halfHeight);
+    shape.lineTo(outerRadius, halfHeight);
+    shape.lineTo(innerRadius, halfHeight);
+    shape.closePath();
+  } else if (revolving && profile === 'circle') {
+    shape.absarc(num(p, 'radius', 8) + num(p, 'depth', 6) / 2, 0, num(p, 'depth', 6) / 2, 0, Math.PI * 2, false);
+  } else if (profile === 'circle') {
+    shape.absarc(0, 0, num(p, 'radius', 8), 0, Math.PI * 2, false);
+  } else if (profile === 'polygon') {
+    const sides = Math.max(3, Math.min(64, Math.round(num(p, 'sides', 6, 3))));
+    const radius = revolving ? num(p, 'depth', 12) / 2 : num(p, 'radius', 8);
+    const offsetX = revolving ? num(p, 'radius', 8) + radius : 0;
+    for (let i = 0; i < sides; i += 1) {
+      const angle = i * Math.PI * 2 / sides;
+      const x = offsetX + radius * Math.cos(angle);
+      const y = radius * Math.sin(angle);
+      if (i === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    }
+    shape.closePath();
+  } else {
+    const width = num(p, 'width', 20);
+    const depth = num(p, 'depth', 12);
+    shape.moveTo(-width / 2, -depth / 2);
+    shape.lineTo(width / 2, -depth / 2);
+    shape.lineTo(width / 2, depth / 2);
+    shape.lineTo(-width / 2, depth / 2);
+    shape.closePath();
+  }
+  if (!revolving) {
+    const height = num(p, 'height', 10);
+    const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 32, steps: 1 });
+    geometry.translate(0, 0, -height / 2);
+    return geometry;
+  }
+  const angle = Math.max(1, Math.min(360, Number(p.angle) || 360)) * Math.PI / 180;
+  const points = shape.extractPoints(32).shape;
+  const geometry = new THREE.LatheGeometry(points, Math.max(24, Math.ceil(96 * angle / (Math.PI * 2))), 0, angle);
+  if (angle < Math.PI * 2 - 1e-6) {
+    const capProfile = [...points];
+    if (capProfile.length > 2 && capProfile[0].distanceToSquared(capProfile[capProfile.length - 1]) < 1e-10) {
+      capProfile.pop();
+    }
+    const capFaces = THREE.ShapeUtils.triangulateShape(capProfile, []);
+    const capPoints = [];
+    for (const face of capFaces) {
+      const [a, b, c] = face.map((index) => capProfile[index]);
+      capPoints.push(0, a.y, a.x, 0, b.y, b.x, 0, c.y, c.x);
+    }
+    const cap = new THREE.BufferGeometry();
+    cap.setAttribute('position', new THREE.Float32BufferAttribute(capPoints, 3));
+    cap.computeVertexNormals();
+    const endCap = cap.clone();
+    const endPositions = endCap.attributes.position;
+    for (let i = 0; i < endPositions.count; i += 3) {
+      for (let axis = 0; axis < 3; axis += 1) {
+        const first = endPositions.getComponent(i, axis);
+        endPositions.setComponent(i, axis, endPositions.getComponent(i + 2, axis));
+        endPositions.setComponent(i + 2, axis, first);
+      }
+    }
+    endPositions.needsUpdate = true;
+    endCap.rotateY(angle);
+    geometry.deleteAttribute('uv');
+    const surface = geometry.index ? geometry.toNonIndexed() : geometry;
+    const caps = mergeGeometries([cap, endCap], false);
+    const merged = caps ? mergeGeometries([surface, caps], false) : null;
+    geometry.dispose();
+    if (surface !== geometry) surface.dispose();
+    cap.dispose();
+    endCap.dispose();
+    caps?.dispose();
+    if (merged) {
+      if (p.axis === 'x') merged.rotateZ(-Math.PI / 2);
+      else merged.rotateX(Math.PI / 2);
+      return merged;
+    }
+  }
+  if (p.axis === 'x') geometry.rotateZ(-Math.PI / 2);
+  else geometry.rotateX(Math.PI / 2);
+  return geometry;
+}
+
+function roundedRectPoints(width, depth, radius, segments = 5) {
+  const r = Math.max(0, Math.min(radius, width / 2, depth / 2));
+  if (r < 1e-6) {
+    return [
+      new THREE.Vector2(-width / 2, -depth / 2),
+      new THREE.Vector2(width / 2, -depth / 2),
+      new THREE.Vector2(width / 2, depth / 2),
+      new THREE.Vector2(-width / 2, depth / 2),
+    ];
+  }
+  const corners = [
+    [width / 2 - r, depth / 2 - r, 0],
+    [-width / 2 + r, depth / 2 - r, Math.PI / 2],
+    [-width / 2 + r, -depth / 2 + r, Math.PI],
+    [width / 2 - r, -depth / 2 + r, Math.PI * 1.5],
+  ];
+  const points = [];
+  for (const [cx, cy, start] of corners) {
+    for (let i = 0; i <= segments; i += 1) {
+      const angle = start + (Math.PI / 2) * i / segments;
+      points.push(new THREE.Vector2(cx + r * Math.cos(angle), cy + r * Math.sin(angle)));
+    }
+  }
+  return points;
+}
+
+function buildEnclosure(p) {
+  const width = num(p, 'width', 30, 4);
+  const depth = num(p, 'depth', 24, 4);
+  const height = num(p, 'height', 18, 2);
+  const wall = Math.min(num(p, 'wall', 1.5, 0.4), width / 3, depth / 3, height / 3);
+  const radius = Math.max(0, Math.min(Number(p.cornerRadius) || 0, width / 2, depth / 2));
+  const outer = roundedRectPoints(width, depth, radius);
+  let inner = roundedRectPoints(width - 2 * wall, depth - 2 * wall, Math.max(0, radius - wall));
+  if (!THREE.ShapeUtils.isClockWise(inner)) inner.reverse();
+  const zBottom = -height / 2;
+  const zTop = height / 2;
+  const zFloor = zBottom + wall;
+  const positions = [];
+  const push = (a, b, c) => positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  const pushAt = (a, b, c, z, reverse = false) => {
+    const va = new THREE.Vector3(a.x, a.y, z);
+    const vb = new THREE.Vector3(b.x, b.y, z);
+    const vc = new THREE.Vector3(c.x, c.y, z);
+    if (reverse) push(va, vc, vb);
+    else push(va, vb, vc);
+  };
+  const sides = (contour, low, high) => {
+    for (let i = 0; i < contour.length; i += 1) {
+      const a = contour[i];
+      const b = contour[(i + 1) % contour.length];
+      const aLow = new THREE.Vector3(a.x, a.y, low);
+      const bLow = new THREE.Vector3(b.x, b.y, low);
+      const aHigh = new THREE.Vector3(a.x, a.y, high);
+      const bHigh = new THREE.Vector3(b.x, b.y, high);
+      push(aLow, bLow, bHigh);
+      push(aLow, bHigh, aHigh);
+    }
+  };
+  const bottomFaces = THREE.ShapeUtils.triangulateShape(outer, []);
+  for (const face of bottomFaces) pushAt(...face.map((index) => outer[index]), zBottom, true);
+  const floorContour = [...inner].reverse();
+  for (const face of THREE.ShapeUtils.triangulateShape(floorContour, [])) {
+    pushAt(...face.map((index) => floorContour[index]), zFloor);
+  }
+  const topFaces = THREE.ShapeUtils.triangulateShape(outer, [inner]);
+  const capPoints = [...outer, ...inner];
+  for (const face of topFaces) pushAt(...face.map((index) => capPoints[index]), zTop);
+  sides(outer, zBottom, zTop);
+  sides(inner, zFloor, zTop);
+  const body = new THREE.BufferGeometry();
+  body.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  body.computeVertexNormals();
+  const lid = new THREE.BoxGeometry(width, depth, wall);
+  lid.translate(0, 0, zTop + wall / 2 + 0.4);
+  lid.deleteAttribute('uv');
+  const bodyFlat = body.index ? body.toNonIndexed() : body;
+  const lidFlat = lid.index ? lid.toNonIndexed() : lid;
+  const combined = mergeGeometries([bodyFlat, lidFlat], false);
+  if (combined !== bodyFlat) body.dispose();
+  if (combined !== lidFlat) lid.dispose();
+  if (bodyFlat !== body) bodyFlat.dispose();
+  if (lidFlat !== lid) lidFlat.dispose();
+  return combined || new THREE.BoxGeometry(width, depth, height);
+}
+
 function buildRoof(p) {
   const width = num(p, 'width', 24);
   const depth = num(p, 'depth', 20);
@@ -642,7 +1052,7 @@ function buildRoundRoof(p) {
 function buildThread(p) {
   const family = p.family === 'pipe' ? 'pipe' : 'metric';
   const fit = p.fit === 'internal' ? 'internal' : 'external';
-  const allowance = Math.max(-1.5, Math.min(1.5, Number(p.allowance) || 0));
+  const clearance = Math.max(0.1, Math.min(0.4, Number(p.clearance) || 0.2));
   const nominalDiameter = num(p, 'diameter', 8, 1);
   const pitch = Math.min(
     num(p, 'pitch', family === 'pipe' ? 1.814 : 1.25, 0.2),
@@ -652,10 +1062,14 @@ function buildThread(p) {
   const segments = Math.max(16, Math.round(num(p, 'segments', 48, 16)));
   const effectiveDiameter = Math.max(
     1,
-    nominalDiameter + (fit === 'internal' ? allowance : -allowance),
+    nominalDiameter + (fit === 'internal' ? clearance : -clearance),
   );
   const rMajor = effectiveDiameter / 2;
-  const depthFactor = family === 'pipe' ? 0.6403 : 0.6134;
+  const depthFactor = family === 'pipe'
+    ? 0.6403
+    : fit === 'internal'
+      ? 0.54126587735
+      : 0.6134345;
   const rMinor = Math.max(
     rMajor - Math.min(depthFactor * pitch, rMajor * 0.45),
     rMajor * 0.3,
@@ -663,9 +1077,8 @@ function buildThread(p) {
   const threadDepth = rMajor - rMinor;
   // Гребень занимает почти половину окружности на срезе — так винт
   // выглядит как спираль, а не как набор квадратных колец.
-  const halfSpan = Math.PI * (family === 'pipe' ? 0.94 : 0.9);
-  const crestFraction = family === 'pipe' ? 0.26 : 0.2;
-  const rootFraction = 0.92;
+  const crestFraction = family === 'pipe' ? 0.12 : fit === 'internal' ? 0.25 : 0.125;
+  const rootFraction = family === 'pipe' ? 0.82 : fit === 'internal' ? 0.875 : 5 / 6;
   const turns = length / pitch;
   const slices = Math.max(8, Math.min(1600, Math.round(turns * 16)));
   const n = Math.max(16, segments);
@@ -680,13 +1093,13 @@ function buildThread(p) {
       const angle = (2 * Math.PI * j) / n;
       let delta = angle - twist;
       delta = ((delta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
-      const t = Math.abs(delta) / halfSpan;
-      let lift = 0;
-      if (t <= crestFraction) {
-        lift = 1;
-      } else if (t < rootFraction) {
-        lift = (rootFraction - t) / (rootFraction - crestFraction);
-      }
+      const t = Math.abs(delta) / Math.PI;
+      const progress = t <= crestFraction
+        ? 1
+        : t >= rootFraction
+          ? 0
+          : (rootFraction - t) / (rootFraction - crestFraction);
+      const lift = family === 'metric' && fit === 'internal' ? 1 - progress : progress;
       const r = rMinor + threadDepth * lift;
       positions.push(r * Math.cos(angle), r * Math.sin(angle), z);
     }
@@ -742,6 +1155,10 @@ const BUILDERS = {
   capsule: buildCapsule,
   prism: buildPrism,
   star: buildStar,
+  gear: buildGear,
+  spring: buildSpring,
+  enclosure: buildEnclosure,
+  sketch: buildSketch,
   roof: buildRoof,
   roundroof: buildRoundRoof,
   thread: buildThread,

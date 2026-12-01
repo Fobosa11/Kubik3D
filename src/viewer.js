@@ -515,7 +515,12 @@ export class Viewer {
       locals.set(node.id, new THREE.Matrix4().multiplyMatrices(pivotInverse, world));
     }
     this.multiPivot = pivot;
-    this.multiData = { locals, nodes };
+    this.multiData = {
+      locals,
+      nodes,
+      size: box.getSize(new THREE.Vector3()).toArray(),
+      lastScale: [1, 1, 1],
+    };
     this.gizmo.attach(pivot);
     this.gizmo.getHelper().visible = true;
   }
@@ -528,6 +533,7 @@ export class Viewer {
   setSnap(step) {
     this.gizmo.translationSnap = step > 0 ? step : null;
     this.gizmo.rotationSnap = step > 0 ? Math.PI / 12 : null;
+    this.grid.material.uniforms.uCell.value = step > 0 ? step : 1;
   }
 
   applyNodeTransform(node) {
@@ -558,6 +564,17 @@ export class Viewer {
     });
     this.gizmo.addEventListener('objectChange', () => {
       if (this.multiPivot) {
+        if (this.gizmo.mode === 'scale' && this.app.project.snap > 0) {
+          const sizes = this.multiData.size;
+          for (let axis = 0; axis < 3; axis += 1) {
+            const scale = this.multiPivot.scale.getComponent(axis);
+            if (sizes[axis] > 0 && Math.abs(scale - this.multiData.lastScale[axis]) > 1e-8) {
+              const snapped = Math.max(this.app.project.snap, Math.round((sizes[axis] * scale) / this.app.project.snap) * this.app.project.snap);
+              this.multiPivot.scale.setComponent(axis, snapped / sizes[axis]);
+            }
+          }
+          this.multiData.lastScale = this.multiPivot.scale.toArray();
+        }
         this.multiPivot.updateMatrixWorld(true);
         const world = new THREE.Matrix4();
         for (const node of this.multiData.nodes) {
@@ -571,6 +588,21 @@ export class Viewer {
         if (!object) return;
         const node = this.app.project.nodes.find((item) => item.id === object.userData.nodeId);
         if (!node) return;
+        if (this.gizmo.mode === 'scale' && this.app.project.snap > 0) {
+          const geometry = object.geometry;
+          if (geometry) {
+            if (!geometry.boundingBox) geometry.computeBoundingBox();
+            const dimensions = geometry.boundingBox.getSize(new THREE.Vector3());
+            for (let axis = 0; axis < 3; axis += 1) {
+              const base = dimensions.getComponent(axis);
+              const scale = object.scale.getComponent(axis);
+              if (base > 0 && Math.abs(scale - node.scale[axis]) > 1e-8) {
+                const size = Math.max(this.app.project.snap, Math.round((base * scale) / this.app.project.snap) * this.app.project.snap);
+                object.scale.setComponent(axis, size / base);
+              }
+            }
+          }
+        }
         node.pos = [object.position.x, object.position.y, object.position.z];
         const euler = new THREE.Euler().setFromQuaternion(object.quaternion, 'XYZ');
         node.rot = [euler.x / DEG, euler.y / DEG, euler.z / DEG];

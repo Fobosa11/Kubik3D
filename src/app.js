@@ -135,6 +135,7 @@ export class App {
       statusFps: document.getElementById('status-fps'),
       workplaneInput: document.getElementById('workplane-input'),
       snapSelect: document.getElementById('snap-select'),
+      snapCustom: document.getElementById('snap-custom'),
       bedVolumeCheck: document.getElementById('bed-volume-check'),
       gridCheck: document.getElementById('grid-check'),
       modeSwitch: document.getElementById('mode-switch'),
@@ -175,6 +176,8 @@ export class App {
     this.chamferWidth = 1;
     this.chamferSmooth = 3;
     this.extrudeDistance = 2;
+    this.rotationAngle = 90;
+    this.rotationAxis = 2;
     this._autosaveTimer = null;
     this._toastCount = 0;
     this._viewportHintHTML = this.dom.viewportHint.innerHTML;
@@ -293,8 +296,28 @@ export class App {
     });
 
     dom.snapSelect.addEventListener('change', () => {
+      if (dom.snapSelect.value === 'custom') {
+        dom.snapCustom.focus();
+        return;
+      }
       this.project.snap = Number(dom.snapSelect.value) || 0;
+      if (this.project.snap > 0) dom.snapCustom.value = String(this.project.snap);
       this.viewer.setSnap(this.project.snap);
+      this.renderStatus();
+      this.scheduleAutosave();
+    });
+    dom.snapCustom.addEventListener('change', () => {
+      const value = Number(dom.snapCustom.value);
+      if (!Number.isFinite(value) || value < 0.1 || value > 10) {
+        this.toast('Шаг сетки должен быть от 0,1 до 10 мм', 'error');
+        dom.snapCustom.value = this.project.snap > 0 ? String(this.project.snap) : '1';
+        return;
+      }
+      this.project.snap = value;
+      dom.snapSelect.value = ['0.1', '0.25', '0.5', '1', '2', '5', '10'].includes(String(value))
+        ? String(value)
+        : 'custom';
+      this.viewer.setSnap(value);
       this.renderStatus();
       this.scheduleAutosave();
     });
@@ -641,6 +664,7 @@ export class App {
     this.dom.modeSwitch.querySelectorAll('[data-mode]').forEach((button) => {
       button.classList.toggle('active', button.dataset.mode === mode);
     });
+    this.renderInspector();
   }
 
   toggleFaceMode() {
@@ -1094,6 +1118,11 @@ export class App {
       this.applyThreadPreset(preset.dataset.threadPreset);
       return;
     }
+    const rotate = event.target.closest('[data-rotate-by]');
+    if (rotate) {
+      this.rotateSelection(Number(rotate.dataset.rotateBy));
+      return;
+    }
     const actionButton = event.target.closest('[data-action]');
     if (actionButton) {
       this.handleAction(actionButton.dataset.action);
@@ -1176,6 +1205,18 @@ export class App {
 
   onInspectorChange(event) {
     const input = event.target;
+    if (input.id === 'rotation-angle') {
+      const angle = Number(input.value);
+      if (Number.isFinite(angle) && angle !== 0) {
+        this.rotationAngle = Math.abs(angle);
+        this.rotateSelection(angle);
+      }
+      return;
+    }
+    if (input.id === 'rotation-axis') {
+      this.rotationAxis = Number(input.value);
+      return;
+    }
     if (input.id === 'chamfer-width') {
       const value = Number(input.value);
       const widths = this.faceSelections.map((face) => Number(face.maxWidth) || 1);
@@ -1241,7 +1282,7 @@ export class App {
       this._paramTimer = setTimeout(() => this.applyParam(input, false), 90);
       return;
     }
-    if (input.matches('input[type="text"][data-param]')) {
+    if (input.matches('input[type="text"][data-param], textarea[data-param]')) {
       clearTimeout(this._textTimer);
       const value = input.value;
       this._textTimer = setTimeout(() => {
@@ -1270,6 +1311,20 @@ export class App {
     this.scheduleAutosave();
   }
 
+  rotateSelection(degrees) {
+    if (!Number.isFinite(degrees) || degrees === 0 || !this.selected.length) return;
+    this.rotationAngle = Math.abs(degrees);
+    const axis = Math.max(0, Math.min(2, this.rotationAxis));
+    for (const node of this.selected) node.rot[axis] = round(node.rot[axis] + degrees, 4);
+    this.commit('Точное вращение');
+    this.viewer.sync();
+    this.viewer.updateSelectionVisuals();
+    this.renderInspector();
+    this.renderStatus();
+    this.markSaved();
+    this.scheduleAutosave();
+  }
+
   applyParam(input, commitFlag, textValue = null) {
     const node = this.selected[0];
     if (!node || node.type !== 'shape') return;
@@ -1279,6 +1334,15 @@ export class App {
     else if (input.type === 'number' || input.type === 'range') value = Number(input.value);
     else value = input.value;
     if (typeof value === 'number' && !Number.isFinite(value)) return;
+    if (typeof value === 'number') {
+      const field = SHAPE_LIBRARY.find((item) => item.kind === node.kind)?.fields
+        .find((item) => item.key === key);
+      if (field) {
+        if (field.min !== undefined) value = Math.max(field.min, value);
+        if (field.max !== undefined) value = Math.min(field.max, value);
+        input.value = String(value);
+      }
+    }
     node.params[key] = value;
     bumpCsg();
     this.viewer.sync();
@@ -1630,7 +1694,10 @@ export class App {
   renderControls() {
     this.dom.projectName.value = this.project.name;
     this.dom.workplaneInput.value = this.project.workplane;
-    this.dom.snapSelect.value = String(this.project.snap);
+    this.dom.snapSelect.value = ['0', '0.1', '0.25', '0.5', '1', '2', '5', '10'].includes(String(this.project.snap))
+      ? String(this.project.snap)
+      : 'custom';
+    this.dom.snapCustom.value = this.project.snap > 0 ? String(this.project.snap) : '1';
     this.dom.bedVolumeCheck.checked = Boolean(this.project.showBedVolume);
     this.dom.projectName.title = this.project.name;
     this.dom.btnWpTop.disabled = !this.selected.length;
@@ -1721,6 +1788,7 @@ export class App {
           <small>Общие действия и выравнивание</small>
         </div>
       </div>
+      ${this.renderRotationControls()}
       <section class="prop-section">
         <div class="prop-heading">
           <h3>Выравнивание</h3>
@@ -1815,6 +1883,7 @@ export class App {
         </div>
       </section>
 
+      ${this.renderRotationControls()}
       ${!isGroup && node.kind !== 'mesh' ? this.renderParams(node) : ''}
       ${node.kind === 'mesh' ? this.renderMeshSize(node, size) : ''}
 
@@ -1874,6 +1943,30 @@ export class App {
       </label>`;
   }
 
+  renderRotationControls() {
+    if (this.mode !== 'rotate') return '';
+    return `
+      <section class="prop-section rotation-controls">
+        <div class="prop-heading"><h3>Точное вращение</h3><span class="prop-note">градусы</span></div>
+        <div class="field-row">
+          <label for="rotation-axis">Ось</label>
+          <select class="select" id="rotation-axis">
+            ${['X', 'Y', 'Z'].map((axis, index) => `<option value="${index}" ${this.rotationAxis === index ? 'selected' : ''}>${axis}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field-row">
+          <label for="rotation-angle">Угол</label>
+          <div class="input-unit"><input id="rotation-angle" type="number" step="0.1" value="${this.rotationAngle}" /><span>°</span></div>
+        </div>
+        <div class="preset-chips rotation-presets">
+          ${[45, 90, 120, 180].map((angle) => `
+            <button class="chip" data-rotate-by="${angle}">+${angle}°</button>
+            <button class="chip" data-rotate-by="${-angle}">−${angle}°</button>
+          `).join('')}
+        </div>
+      </section>`;
+  }
+
   renderParams(node) {
     const def = SHAPE_LIBRARY.find((item) => item.kind === node.kind);
     if (!def) return '';
@@ -1893,6 +1986,13 @@ export class App {
             <div class="param-row text">
               <label>${field.label}</label>
               <input class="text-input" type="text" data-param="${field.key}" value="${escapeHtml(value)}" maxlength="120" />
+            </div>`;
+        }
+        if (field.kind === 'textarea') {
+          return `
+            <div class="param-row text">
+              <label>${field.label}</label>
+              <textarea class="text-input param-textarea" data-param="${field.key}" rows="4">${escapeHtml(value)}</textarea>
             </div>`;
         }
         if (field.kind === 'select') {
@@ -1915,7 +2015,7 @@ export class App {
           <div class="param-row">
             <label>${field.label}</label>
             <div class="param-control">
-              <input class="param-input" type="number" data-param="${field.key}" min="${field.min ?? ''}" step="${field.step || 1}" value="${round(value, 2)}" />
+              <input class="param-input" type="number" data-param="${field.key}" min="${field.min ?? ''}" max="${field.max ?? ''}" step="${field.step || 1}" value="${round(value, 2)}" />
               <span class="param-unit">${field.unit || ''}</span>
             </div>
           </div>`;
@@ -1949,16 +2049,20 @@ export class App {
                 </div>`;
             })
             .join('')}
-          <p class="form-hint">«Припуск» увеличивает резьбу для внутренней и уменьшает для наружной. Для печати оставьте диаметральный зазор 0,2–0,4 мм.</p>
+          <p class="form-hint">Профиль метрической резьбы — 60°. Зазор для печати задаётся по диаметру в пределах 0,1–0,4 мм.</p>
           <p class="form-hint">Чтобы получить отверстие с резьбой, включите «Отверстие» и объедините с деталью.</p>
         </div>`
         : '';
+    const sketchHint = node.kind === 'sketch'
+      ? '<p class="form-hint">Для контура задайте координаты X,Y в мм, по одной точке на строку. Последняя точка автоматически соединяется с первой.</p>'
+      : '';
 
     return `
       <section class="prop-section">
         <div class="prop-heading"><h3>Параметры</h3><span class="prop-note">${escapeHtml(def.name)}</span></div>
         <div class="param-rows">${rows}</div>
         ${presetBlock}
+        ${sketchHint}
       </section>`;
   }
 

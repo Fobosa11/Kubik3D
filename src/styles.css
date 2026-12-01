@@ -1367,6 +1367,16 @@ input[type="range"] {
   outline: none;
 }
 
+.param-textarea {
+  height: auto;
+  min-height: 78px;
+  padding: 7px;
+  resize: vertical;
+  text-align: left;
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  line-height: 1.45;
+}
+
 .text-input:focus {
   border-color: rgba(255, 138, 61, 0.6);
 }

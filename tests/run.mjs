@@ -139,5 +139,7 @@ restored.__assets = assets;
 restoreProject(restored, snapshot);
 check('снимок проекта восстанавливается', restored.nodes.length === 1 && restored.nodes[0].type === 'group');
 
+await import('../tests_engineering.mjs');
+
 console.log(`\n${failures ? `Провалено проверок: ${failures}` : 'Все проверки пройдены'}`);
 process.exit(failures ? 1 : 0);
