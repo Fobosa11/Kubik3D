@@ -65,7 +65,8 @@
     </header>
 
     <main class="workbench">
-      <aside class="panel left-panel">
+      <aside class="panel left-panel" id="left-panel">
+        <button class="panel-close" data-panel-close="left" title="Закрыть панель">×</button>
         <section class="panel-section">
           <div class="section-head">
             <h2>Фигуры</h2>
@@ -138,11 +139,21 @@
       <section class="viewport" id="viewport">
         <canvas id="canvas"></canvas>
 
+        <div class="tablet-panel-toggles">
+          <button data-panel-toggle="left">Фигуры</button>
+          <button data-panel-toggle="right">Инспектор</button>
+        </div>
+        <div class="panel-backdrop" id="panel-backdrop"></div>
+
         <div class="view-toolbar" id="view-toolbar">
-          <button data-view="iso" title="Изометрический вид">Изо</button>
-          <button data-view="top" title="Вид сверху">Сверху</button>
-          <button data-view="front" title="Вид спереди">Спереди</button>
-          <button data-view="right" title="Вид справа">Справа</button>
+          <div class="viewcube-wrap" title="Быстрый вид: сверху, спереди, справа">
+            <div class="viewcube" aria-label="Ориентация камеры">
+              <button class="viewcube-face viewcube-top" data-view="top" title="Вид сверху">Сверху</button>
+              <button class="viewcube-face viewcube-front" data-view="front" title="Вид спереди">Спереди</button>
+              <button class="viewcube-face viewcube-right" data-view="right" title="Вид справа">Справа</button>
+            </div>
+            <button class="viewcube-iso" data-view="iso" title="Изометрический вид">Изо</button>
+          </div>
           <span class="view-sep"></span>
           <button data-view="fit" title="Вписать всё (F)">Вписать</button>
           <button data-view="ortho" id="btn-ortho" title="Ортографическая проекция">Орто</button>
@@ -191,7 +202,8 @@
         </div>
       </section>
 
-      <aside class="panel right-panel">
+      <aside class="panel right-panel" id="right-panel">
+        <button class="panel-close" data-panel-close="right" title="Закрыть панель">×</button>
         <div class="tabs" id="right-tabs">
           <button data-tab="inspector" class="active">Инспектор</button>
           <button data-tab="tree">Объекты <span class="tab-count" id="tree-count">0</span></button>

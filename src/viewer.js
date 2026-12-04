@@ -122,6 +122,7 @@ export class Viewer {
     this.measurePoints = [];
     this.measureGroup = null;
     this.measureMidpoint = null;
+    this.measureSnap = null;
     this.measureLabelElement = document.getElementById('measure-label');
 
     this.buildLights();
@@ -705,6 +706,7 @@ export class Viewer {
       this.measureGroup = null;
     }
     this.measureMidpoint = null;
+    this.measureSnap = null;
     if (this.measureLabelElement) {
       this.measureLabelElement.classList.add('hidden');
       this.measureLabelElement.textContent = '';
@@ -713,26 +715,61 @@ export class Viewer {
 
   measurePoint(event) {
     const hits = this.raycast(event);
-    for (const hit of hits) {
-      if (hit.point) return hit.point.clone();
+    if (hits.length) {
+      const vertex = this.nearestVertex(hits[0].object);
+      if (vertex) return { point: vertex, snap: 'vertex' };
+      if (hits[0].point) return { point: hits[0].point.clone(), snap: 'surface' };
     }
     const point = new THREE.Vector3();
     const plane = new THREE.Plane(
       new THREE.Vector3(0, 0, 1),
       -this.app.project.workplane,
     );
-    return this.raycaster.ray.intersectPlane(plane, point) ? point : null;
+    if (!this.raycaster.ray.intersectPlane(plane, point)) return null;
+    const step = Number(this.app.project.snap) || 0;
+    if (step > 0) {
+      point.x = Math.round(point.x / step) * step;
+      point.y = Math.round(point.y / step) * step;
+    }
+    point.z = this.app.project.workplane;
+    return { point, snap: step > 0 ? 'grid' : 'plane' };
+  }
+
+  nearestVertex(mesh, threshold = 0.035) {
+    const positions = mesh?.geometry?.attributes?.position;
+    if (!positions) return null;
+    let bestDistance = threshold;
+    let best = null;
+    const local = new THREE.Vector3();
+    const world = new THREE.Vector3();
+    const projected = new THREE.Vector3();
+    for (let index = 0; index < positions.count; index += 1) {
+      local.fromBufferAttribute(positions, index);
+      world.copy(local).applyMatrix4(mesh.matrixWorld);
+      projected.copy(world).project(this.camera);
+      const distance = Math.hypot(
+        projected.x - this.pointer.x,
+        projected.y - this.pointer.y,
+      );
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = world.clone();
+      }
+    }
+    return best;
   }
 
   pickMeasure(event) {
-    const point = this.measurePoint(event);
-    if (!point) return;
+    const snapped = this.measurePoint(event);
+    if (!snapped) return;
+    const point = snapped.point;
     if (this.measurePoints.length >= 2) {
       this.measurePoints = [];
       this.clearMeasure();
     }
     this.measurePoints.push(point);
     if (this.measurePoints.length < 2) {
+      this.measureSnap = snapped.snap;
       if (this.measureLabelElement) {
         this.measureLabelElement.classList.remove('hidden');
         this.measureLabelElement.textContent = 'выберите вторую точку';
@@ -762,8 +799,13 @@ export class Viewer {
     this.scene.add(group);
     this.measureGroup = group;
     this.measureMidpoint = a.clone().add(b).multiplyScalar(0.5);
+    const snapLabel = snapped.snap === 'vertex' || this.measureSnap === 'vertex'
+      ? ' · вершина'
+      : snapped.snap === 'grid' || this.measureSnap === 'grid'
+        ? ' · сетка'
+        : '';
     if (this.measureLabelElement) {
-      this.measureLabelElement.textContent = `${distance.toFixed(2)} мм`;
+      this.measureLabelElement.textContent = `${distance.toFixed(2)} мм${snapLabel}`;
       this.measureLabelElement.classList.remove('hidden');
     }
     this.updateMeasureLabel();

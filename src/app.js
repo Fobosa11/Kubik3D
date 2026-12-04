@@ -409,6 +409,17 @@ export class App {
       this.viewer.setView(view);
     });
 
+    document.querySelectorAll('[data-panel-toggle]').forEach((button) => {
+      button.addEventListener('click', () => this.toggleTabletPanel(button.dataset.panelToggle));
+    });
+    document.querySelectorAll('[data-panel-close]').forEach((button) => {
+      button.addEventListener('click', () => this.closeTabletPanels());
+    });
+    document.getElementById('panel-backdrop').addEventListener('click', () => this.closeTabletPanels());
+    window.addEventListener('resize', () => {
+      if (!window.matchMedia('(max-width: 980px)').matches) this.closeTabletPanels();
+    });
+
     document.querySelectorAll('[data-quick]').forEach((button) => {
       button.addEventListener('click', () => {
         if (button.dataset.quick === 'import') dom.fileModels.click();
@@ -660,6 +671,7 @@ export class App {
     this.renderCombineButtons();
     this.updateEmptyState();
     this.dom.viewportHint.classList.add('faded');
+    if (ids.length && window.matchMedia('(max-width: 980px)').matches) this.closeTabletPanels();
   }
 
   addShape(kind) {
@@ -679,6 +691,7 @@ export class App {
     this.viewer.updateSelectionVisuals();
     this.renderAll();
     this.dom.viewportHint.classList.add('faded');
+    if (window.matchMedia('(max-width: 980px)').matches) this.closeTabletPanels();
   }
 
   uniqueName(base) {
@@ -841,6 +854,37 @@ export class App {
     this.viewer.setMeasureMode(active);
     document.getElementById('btn-measure')?.classList.toggle('active', active);
     if (active) this.toast('Линейка: кликните две точки на модели или столе', 'info');
+  }
+
+  toggleTabletPanel(side) {
+    if (!window.matchMedia('(max-width: 980px)').matches) return;
+    const left = document.getElementById('left-panel');
+    const right = document.getElementById('right-panel');
+    const backdrop = document.getElementById('panel-backdrop');
+    if (!left || !right || !backdrop) return;
+    const target = side === 'left' ? left : right;
+    const open = !target.classList.contains('open');
+    left.classList.remove('open');
+    right.classList.remove('open');
+    if (open) target.classList.add('open');
+    backdrop.classList.toggle('open', open);
+    document.querySelectorAll('[data-panel-toggle]').forEach((button) => {
+      button.classList.toggle('active', open && button.dataset.panelToggle === side);
+    });
+  }
+
+  closeTabletPanels() {
+    const left = document.getElementById('left-panel');
+    const right = document.getElementById('right-panel');
+    const backdrop = document.getElementById('panel-backdrop');
+    const wasOpen = Boolean(left?.classList.contains('open') || right?.classList.contains('open'));
+    left?.classList.remove('open');
+    right?.classList.remove('open');
+    backdrop?.classList.remove('open');
+    document.querySelectorAll('[data-panel-toggle]').forEach((button) => {
+      button.classList.remove('active');
+    });
+    return wasOpen;
   }
 
   setFaceSelection(face, nodeId, additive = false) {
@@ -1373,7 +1417,6 @@ export class App {
             <button class="btn tiny" id="sketch-add-layer">+ Слой</button>
             <button class="btn tiny" id="sketch-delete-layer">Удалить слой</button>
           </div>
-          <div class="sketch-preset-bar">${presetButtons}</div>
           <div class="sketch-point-editor">
             <span id="sketch-point-label">Точка 1</span>
             <label>X <input type="number" step="0.01" data-sketch-axis="0" /></label>
@@ -1382,16 +1425,6 @@ export class App {
             <span class="sketch-radius-presets">
               ${[0, 1, 2, 5, 10].map((value) => `<button class="chip" data-sketch-radius="${value}">${value}</button>`).join('')}
             </span>
-          </div>
-          <div class="sketch-bg-row">
-            <button class="btn tiny" id="sketch-bg-upload">Фоновое изображение…</button>
-            <input id="sketch-bg-file" type="file" accept="image/*" hidden />
-            <label>Ширина <input id="sketch-bg-width" type="number" min="1" step="1" value="${Number(background?.width) || 80}" /> мм</label>
-            <label>X <input id="sketch-bg-x" type="number" step="1" value="${Number(background?.x) || 0}" /></label>
-            <label>Y <input id="sketch-bg-y" type="number" step="1" value="${Number(background?.y) || 0}" /></label>
-            <label>Прозрачность <input id="sketch-bg-opacity" type="range" min="5" max="90" step="5" value="${Math.round((Number(background?.opacity) || 0.45) * 100)}" /></label>
-            <label class="check-row"><input id="sketch-bg-visible" type="checkbox" ${background?.visible !== false ? 'checked' : ''} /> Показать</label>
-            <button class="btn tiny" id="sketch-bg-clear">Убрать фон</button>
           </div>
           <div class="sketch-editor-tools">
             <button class="btn tiny" data-sketch-reset>Прямоугольник 40 × 24</button>
@@ -1407,12 +1440,25 @@ export class App {
           <canvas id="sketch-preview-canvas" aria-label="Предпросмотр скетча"></canvas>
           <p id="sketch-info">Слоёв: ${layers.length}</p>
           <p class="form-hint">Каждый пресет добавляет новый слой. Для отверстия выберите слой и операцию «Вычесть». «Внутренний контур» оставляет отверстия текущего профиля; форма нового слоя для этой операции не используется. Скругление в точке — квадратичная кривая Безье.</p>
+          <div class="sketch-tools-divider">Пресеты</div>
+          <div class="sketch-preset-bar">${presetButtons}</div>
+          <div class="sketch-tools-divider">Фон</div>
+          <div class="sketch-bg-row">
+            <button class="btn tiny" id="sketch-bg-upload">Фоновое изображение…</button>
+            <input id="sketch-bg-file" type="file" accept="image/*" hidden />
+            <label>Ширина <input id="sketch-bg-width" type="number" min="1" step="1" value="${Number(background?.width) || 80}" /> мм</label>
+            <label>X <input id="sketch-bg-x" type="number" step="1" value="${Number(background?.x) || 0}" /></label>
+            <label>Y <input id="sketch-bg-y" type="number" step="1" value="${Number(background?.y) || 0}" /></label>
+            <label>Прозрачность <input id="sketch-bg-opacity" type="range" min="5" max="90" step="5" value="${Math.round((Number(background?.opacity) || 0.45) * 100)}" /></label>
+            <label class="check-row"><input id="sketch-bg-visible" type="checkbox" ${background?.visible !== false ? 'checked' : ''} /> Показать</label>
+            <button class="btn tiny" id="sketch-bg-clear">Убрать фон</button>
+          </div>
         </div>
       </div>`;
 
     this.openModal({
       title: 'Редактор скетча',
-      width: 'min(1120px, calc(100vw - 28px))',
+      width: 'min(1420px, calc(100vw - 20px))',
       content,
       actions: [
         { label: 'Отмена', kind: 'ghost' },
@@ -1530,14 +1576,32 @@ export class App {
         Math.round(point[1] / gridStep) * gridStep,
       ];
     };
-    const worldPoint = (event) => {
+    const worldPoint = (event, preferVertices = false) => {
       const rect = canvas.getBoundingClientRect();
       const frame = view(rect.width, rect.height);
       currentView = frame;
-      return snap([
+      const raw = [
         (event.clientX - rect.left - frame.centerX) / frame.scale + frame.cx,
         -(event.clientY - rect.top - frame.centerY) / frame.scale + frame.cy,
-      ]);
+      ];
+      if (preferVertices) {
+        let nearest = null;
+        let nearestDistance = 13;
+        for (const layer of layers) {
+          for (const point of layer.points) {
+            const distance = Math.hypot(
+              (point[0] - raw[0]) * frame.scale,
+              (point[1] - raw[1]) * frame.scale,
+            );
+            if (distance < nearestDistance) {
+              nearestDistance = distance;
+              nearest = point;
+            }
+          }
+        }
+        if (nearest) return [nearest[0], nearest[1]];
+      }
+      return snap(raw);
     };
 
     const drawScaleBar = (ctx, frame, width, height) => {
@@ -1737,7 +1801,7 @@ export class App {
     };
 
     canvas.addEventListener('pointerdown', (event) => {
-      const point = worldPoint(event);
+      const point = worldPoint(event, measureMode);
       const frame = currentView;
       if (measureMode) {
         if (!measureStart || measureEnd) {
@@ -1766,7 +1830,7 @@ export class App {
     });
     canvas.addEventListener('pointermove', (event) => {
       if (measureMode) {
-        hoverMeasure = worldPoint(event);
+        hoverMeasure = worldPoint(event, true);
         draw();
         return;
       }
@@ -4015,6 +4079,7 @@ export class App {
         }
         break;
       case 'Escape':
+        if (this.closeTabletPanels()) break;
         if (this.viewer.measureMode) this.toggleMeasure(false);
         else if (this.faceMode) this.setFaceMode(false);
         else if (this.selected.length) this.select([]);
