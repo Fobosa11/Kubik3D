@@ -54,6 +54,8 @@ export function showHelpDialog(app) {
         <li>Внизу библиотеки — готовые детали «Шпилька M8», «Гайка M8» и 6 STL-быстросъёмов для шланга. STL-детали встроены и работают офлайн.</li>
         <li>Кнопка <b>«Линейка»</b> (или <span class="kbd">M</span>) измеряет расстояние между двумя точками модели или стола.</li>
         <li>В инспекторе есть ползунок <b>«Прозрачность»</b> для любого объекта.</li>
+        <li>Кнопка <b>«Проекты»</b> открывает локальную галерею сохранённых дизайнов с превью, поиском и удалением. Проекты лежат в папке <code>Kubik3D-designs</code> рядом с программой.</li>
+        <li><b>«Сохранить»</b> сохраняет проект в эту галерею, <span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">S</span> — скачивает файл <code>.kubik3d</code>.</li>
         <li>Настройте размеры в инспекторе справа, затем нажмите <b>«Экспорт STL»</b>.</li>
       </ul>
 
@@ -78,9 +80,19 @@ export function showHelpDialog(app) {
         <tr><td><span class="kbd">C</span></td><td>применить фаску к выбранной грани</td></tr>
         <tr><td><span class="kbd">F</span></td><td>вписать всё в вид</td></tr>
         <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">Z</span> / <span class="kbd">Ctrl</span>+<span class="kbd">Y</span></td><td>отменить / повторить</td></tr>
-        <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">S</span> / <span class="kbd">Ctrl</span>+<span class="kbd">O</span></td><td>сохранить / открыть проект</td></tr>
+        <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">S</span></td><td>сохранить в «Мои проекты»</td></tr>
+        <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">S</span></td><td>скачать файл .kubik3d</td></tr>
+        <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">O</span></td><td>открыть «Мои проекты»</td></tr>
+        <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">O</span></td><td>открыть файл .kubik3d</td></tr>
         <tr><td><span class="kbd">Delete</span></td><td>удалить выбранное</td></tr>
       </table>
+
+      <h3>Мои проекты</h3>
+      <ul>
+        <li>Проекты хранятся локально в папке <code>Kubik3D-designs</code> рядом с EXE (если туда писать нельзя — в <code>Kubik3D-data/designs</code>).</li>
+        <li>Каждый дизайн — отдельный <code>.kubik3d</code> и превью <code>.jpg</code>; индекс <code>designs.json</code> можно скопировать вместе с папкой на другой компьютер.</li>
+        <li>При изменении сохранённого дизайна он автоматически обновляется через несколько секунд. Кнопка «Сохранить» дополнительно обновляет превью.</li>
+      </ul>
 
       <h3>Про 3D-печать</h3>
       <ul>
@@ -95,7 +107,7 @@ export function showHelpDialog(app) {
       </ul>
 
       <h3>О программе</h3>
-      <p>Кубик3D 2.2 — полностью локальный редактор. Он не отправляет модели в интернет: вся геометрия и файлы остаются на этом компьютере. Булевы операции выполняет Manifold (гарантированно замкнутые меши), визуализацию — three.js.</p>
+      <p>Кубик3D 2.3 — полностью локальный редактор. Он не отправляет модели в интернет: вся геометрия и файлы остаются на этом компьютере. Булевы операции выполняет Manifold (гарантированно замкнутые меши), визуализацию — three.js.</p>
     </div>`);
   app.openModal({
     title: 'Справка и горячие клавиши',

@@ -34,6 +34,14 @@ import {
 } from './core/csg.js';
 import { buildChamferCutters, buildFacePrism } from './core/faces.js';
 import {
+  deleteDesign as deleteDesignRecord,
+  designsBackend,
+  listDesigns,
+  openDesignsFolder,
+  readDesign,
+  saveDesign as saveDesignRecord,
+} from './core/designs.js';
+import {
   SKETCH_PRESETS,
   createSketchPreset,
   sketchLayers,
@@ -188,6 +196,10 @@ export class App {
     this.rotationAngle = 90;
     this.rotationAxis = 2;
     this._autosaveTimer = null;
+    this._designAutosaveTimer = null;
+    this._designAutosaveRunning = false;
+    this._designSavedHash = null;
+    this._savingDesign = false;
     this._toastCount = 0;
     this._viewportHintHTML = this.dom.viewportHint.innerHTML;
     this.csgEngine = isManifoldReady() ? 'manifold' : 'bvh';
@@ -281,8 +293,8 @@ export class App {
     });
 
     document.getElementById('btn-new').addEventListener('click', () => this.newProject());
-    document.getElementById('btn-open').addEventListener('click', () => dom.fileProject.click());
-    document.getElementById('btn-save').addEventListener('click', () => this.saveProject());
+    document.getElementById('btn-open').addEventListener('click', () => this.openDesignLibrary());
+    document.getElementById('btn-save').addEventListener('click', () => this.saveCurrentDesign());
     document.getElementById('btn-import').addEventListener('click', () => dom.fileModels.click());
     document.getElementById('btn-export').addEventListener('click', () => showExportDialog(this));
     document.getElementById('btn-check').addEventListener('click', () => showCheckDialog(this));
@@ -566,6 +578,36 @@ export class App {
     this._autosaveTimer = setTimeout(() => {
       autosaveProject(this);
     }, 900);
+    if (this.project.designId) {
+      clearTimeout(this._designAutosaveTimer);
+      this._designAutosaveTimer = setTimeout(() => {
+        this.autosaveLinkedDesign();
+      }, 4000);
+    }
+  }
+
+  async autosaveLinkedDesign(force = false) {
+    if (!this.project.designId || this._savingDesign || this._designAutosaveRunning) return;
+    const hash = contentHash(this.project);
+    if (!force && hash === this._designSavedHash) return;
+    this._designAutosaveRunning = true;
+    try {
+      const projectText = projectToFile(this.project, this.assets);
+      await saveDesignRecord({
+        id: this.project.designId,
+        name: this.project.name,
+        projectText,
+        thumbnail: null,
+        triangles: this.sceneTriangles(),
+        bytes: projectText.length,
+      });
+      this._designSavedHash = hash;
+      this.markSaved();
+    } catch (error) {
+      console.warn('Автосохранение дизайна не удалось', error);
+    } finally {
+      this._designAutosaveRunning = false;
+    }
   }
 
   flushAutosave() {
@@ -2472,6 +2514,8 @@ export class App {
   resetProject() {
     this.setFaceMode(false);
     this.toggleMeasure(false);
+    clearTimeout(this._designAutosaveTimer);
+    this._designSavedHash = null;
     for (const asset of this.assets.values()) asset.geometry.dispose();
     this.assets.clear();
     clearCsgCache();
@@ -2497,27 +2541,7 @@ export class App {
   async openProject(file) {
     try {
       const text = await file.text();
-      const tempAssets = new Map();
-      const loaded = projectFromFile(text, tempAssets);
-      for (const asset of this.assets.values()) asset.geometry.dispose();
-      this.assets.clear();
-      for (const [id, asset] of tempAssets) this.assets.set(id, asset);
-      this.project = loaded.project;
-      this.project.__assets = this.assets;
-      this.project.selection = [];
-      this.expanded.clear();
-      this.clipboard = null;
-      this.setFaceMode(false);
-      this.toggleMeasure(false);
-      clearCsgCache();
-      this.history.reset(snapshotProject(this.project));
-      this.viewer.updateBed();
-      this.viewer.updateWorkplane();
-      this.viewer.sync();
-      this.viewer.setView('fit');
-      this.renderAll();
-      this.markSaved(contentHash(this.project));
-      this.scheduleAutosave();
+      const loaded = this.loadProjectText(text, null);
       if (loaded.missing.length) {
         this.toast(
           `В проекте не хватает геометрии для: ${loaded.missing.join(', ')}`,
@@ -2532,15 +2556,404 @@ export class App {
     }
   }
 
+  loadProjectText(text, designId = null) {
+    const tempAssets = new Map();
+    const loaded = projectFromFile(text, tempAssets);
+    for (const asset of this.assets.values()) asset.geometry.dispose();
+    this.assets.clear();
+    for (const [id, asset] of tempAssets) this.assets.set(id, asset);
+    this.project = loaded.project;
+    this.project.designId = designId;
+    this.project.__assets = this.assets;
+    this.project.selection = [];
+    this._designSavedHash = designId ? contentHash(this.project) : null;
+    this.expanded.clear();
+    this.clipboard = null;
+    this.setFaceMode(false);
+    this.toggleMeasure(false);
+    clearCsgCache();
+    this.history.reset(snapshotProject(this.project));
+    this.viewer.updateBed();
+    this.viewer.updateWorkplane();
+    this.viewer.sync();
+    this.viewer.setView('fit');
+    this.renderAll();
+    this.markSaved(contentHash(this.project));
+    this.scheduleAutosave();
+    return loaded;
+  }
+
+  async openDesignLibrary() {
+    if (this.project.designId && !this._savingDesign) {
+      await this.autosaveLinkedDesign();
+    }
+    let data = null;
+    try {
+      data = await this.busy('Читаю Мои проекты…', () => listDesigns());
+    } catch (error) {
+      console.error(error);
+      this.toast(`Не удалось открыть Мои проекты: ${error.message}`, 'error');
+      return;
+    }
+    this.openModal({
+      title: 'Мои проекты',
+      width: 'min(1120px, calc(100vw - 28px))',
+      content: this.designLibraryHTML(data),
+      actions: [{ label: 'Закрыть', kind: 'primary' }],
+    });
+    this.bindDesignLibrary(data);
+  }
+
+  designLibraryHTML(data) {
+    const desktop = designsBackend() === 'desktop';
+    const designs = data?.designs || [];
+    const location = data?.dir || (desktop ? 'Kubik3D-designs' : 'Браузерное хранилище');
+    const dateLabel = (value) => {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return '';
+      return date.toLocaleString('ru-RU', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    };
+    const sizeLabel = (bytes) => {
+      if (!bytes) return '—';
+      return bytes >= 1024 * 1024
+        ? `${fmt(bytes / (1024 * 1024), 1)} МБ`
+        : `${fmt(bytes / 1024, 1)} КБ`;
+    };
+    const cards = designs
+      .map((design) => {
+        const name = escapeHtml(design.name || 'Без названия');
+        const search = escapeHtml(`${design.name || ''} ${design.id || ''}`.toLowerCase());
+        return `
+          <article class="design-card" data-design-card data-design-id="${escapeHtml(design.id)}" data-design-search="${search}">
+            <div class="design-thumb">
+              ${
+                design.thumbnail
+                  ? `<img src="${escapeHtml(design.thumbnail)}" alt="" loading="lazy" />`
+                  : `<span class="design-thumb-empty">${icon('cube', 34)}</span>`
+              }
+            </div>
+            <div class="design-card-body">
+              <strong title="${name}">${name}</strong>
+              <span>${dateLabel(design.updatedAt)}</span>
+              <small>${numberFormat(design.triangles || 0)} треуг. · ${sizeLabel(design.bytes)}</small>
+            </div>
+            <div class="design-card-actions">
+              <button class="btn tiny" data-design-open="${escapeHtml(design.id)}">Открыть</button>
+              <button class="icon-btn design-delete" data-design-delete="${escapeHtml(design.id)}" title="Удалить проект">${icon('trash', 14)}</button>
+            </div>
+          </article>`;
+      })
+      .join('');
+    return `
+      <div class="designs-dialog">
+        <div class="designs-head">
+          <div class="designs-location">
+            <strong>Локальная библиотека</strong>
+            <span title="${escapeHtml(location)}">${escapeHtml(location)}</span>
+            <small>${designs.length} ${designs.length === 1 ? 'проект' : 'проектов'}</small>
+          </div>
+          <div class="designs-actions">
+            <button class="btn tiny" data-designs-save>Сохранить текущий</button>
+            <button class="btn tiny" data-designs-file>Открыть файл…</button>
+            <button class="btn tiny" data-designs-download>Скачать .kubik3d</button>
+            ${desktop ? '<button class="btn tiny" data-designs-folder>Открыть папку</button>' : ''}
+          </div>
+        </div>
+        <div class="designs-search">
+          <input id="design-search" type="search" placeholder="Поиск по названию…" autocomplete="off" />
+        </div>
+        <div class="designs-grid" id="designs-grid">${cards}</div>
+        <div class="designs-empty" ${designs.length ? 'hidden' : ''}>
+          ${icon('cube', 38)}
+          <strong>Пока нет сохранённых проектов</strong>
+          <p>Нажмите «Сохранить» в шапке — проект и его превью появятся в папке <code>Kubik3D-designs</code> рядом с программой.</p>
+          <button class="btn primary" data-designs-save>Сохранить текущий проект</button>
+        </div>
+        <div class="designs-no-results" hidden>Ничего не найдено.</div>
+      </div>`;
+  }
+
+  bindDesignLibrary(data) {
+    const body = this.dom.modalBody;
+    if (!body) return;
+    const search = body.querySelector('#design-search');
+    const cards = [...body.querySelectorAll('[data-design-card]')];
+    const empty = body.querySelector('.designs-empty');
+    const noResults = body.querySelector('.designs-no-results');
+    const filter = () => {
+      const query = String(search?.value || '').trim().toLowerCase();
+      let visible = 0;
+      for (const card of cards) {
+        const show = !query || String(card.dataset.designSearch || '').includes(query);
+        card.hidden = !show;
+        if (show) visible += 1;
+      }
+      if (noResults) noResults.hidden = visible > 0 || !query;
+      if (empty && !data?.designs?.length) empty.hidden = false;
+    };
+    search?.addEventListener('input', filter);
+    filter();
+
+    const saveButton = () => {
+      this.closeModal();
+      this.saveCurrentDesign();
+    };
+    body.querySelectorAll('[data-designs-save]').forEach((button) =>
+      button.addEventListener('click', saveButton));
+    body.querySelector('[data-designs-file]')?.addEventListener('click', () => {
+      this.closeModal();
+      this.dom.fileProject.click();
+    });
+    body.querySelector('[data-designs-download]')?.addEventListener('click', () => {
+      this.saveProject();
+    });
+    body.querySelector('[data-designs-folder]')?.addEventListener('click', async () => {
+      try {
+        await openDesignsFolder();
+      } catch (error) {
+        this.toast(`Не удалось открыть папку: ${error.message}`, 'error');
+      }
+    });
+
+    for (const card of cards) {
+      card.addEventListener('click', (event) => {
+        if (event.target.closest('button')) return;
+        this.loadDesign(card.dataset.designId);
+      });
+      card.querySelector('[data-design-open]')?.addEventListener('click', () =>
+        this.loadDesign(card.dataset.designId));
+      card.querySelector('[data-design-delete]')?.addEventListener('click', () =>
+        this.deleteDesignEntry(card.dataset.designId));
+    }
+  }
+
+  async refreshDesignLibrary() {
+    try {
+      const data = await listDesigns();
+      this.dom.modalBody.innerHTML = this.designLibraryHTML(data);
+      this.bindDesignLibrary(data);
+    } catch (error) {
+      console.error(error);
+      this.toast(`Не удалось обновить Мои проекты: ${error.message}`, 'error');
+    }
+  }
+
+  async loadDesign(id) {
+    if (!id) return;
+    try {
+      const data = await this.busy('Открываю проект…', () => readDesign(id));
+      const loaded = this.loadProjectText(data.projectText, id);
+      this.closeModal();
+      if (loaded.missing.length) {
+        this.toast(
+          `Проект открыт, но не хватает геометрии: ${loaded.missing.join(', ')}`,
+          'error',
+        );
+      } else {
+        this.toast(`Открыт проект «${this.project.name}»`, 'success');
+      }
+    } catch (error) {
+      console.error(error);
+      this.toast(`Не удалось открыть проект: ${error.message}`, 'error');
+    }
+  }
+
+  async deleteDesignEntry(id, name = '') {
+    if (!id) return;
+    const confirmed = await confirmDialog(
+      this,
+      'Удалить проект',
+      `Удалить «${name || 'этот проект'}» из папки Kubik3D-designs? Файл и превью будут удалены.`,
+      'Удалить',
+      true,
+    );
+    if (!confirmed) {
+      await this.openDesignLibrary();
+      return;
+    }
+    try {
+      await deleteDesignRecord(id);
+      if (this.project.designId === id) this.project.designId = null;
+      this.toast('Проект удалён', 'success');
+      this.closeModal();
+      await this.openDesignLibrary();
+    } catch (error) {
+      console.error(error);
+      this.toast(`Не удалось удалить проект: ${error.message}`, 'error');
+      await this.openDesignLibrary();
+    }
+  }
+
+  openSaveDesignDialog() {
+    const suggested = this.project.name && this.project.name !== 'Без названия'
+      ? this.project.name
+      : 'Новый дизайн';
+    const desktop = designsBackend() === 'desktop';
+    this.openModal({
+      title: 'Сохранить проект',
+      width: '440px',
+      content: `
+        <p>Проект сохранится в локальную библиотеку${desktop ? ' в папке <code>Kubik3D-designs</code> рядом с программой' : ' браузера'}, а превью появится в «Моих проектах».</p>
+        <div class="field-row">
+          <label for="design-name">Название</label>
+          <input id="design-name" class="form-input" maxlength="80" value="${escapeHtml(suggested)}" />
+        </div>
+        <p class="form-hint">Ctrl+S — сохранить; Ctrl+Shift+S — скачать файл .kubik3d.</p>`,
+      actions: [
+        { label: 'Отмена', kind: 'ghost' },
+        {
+          label: 'Сохранить',
+          kind: 'primary',
+          onClick: async () => {
+            const input = this.dom.modalBody.querySelector('#design-name');
+            const name = String(input?.value || '').trim();
+            if (!name) {
+              this.toast('Введите название проекта', 'error');
+              return false;
+            }
+            const entry = await this.performSaveDesign(name, this.project.designId);
+            return Boolean(entry);
+          },
+        },
+      ],
+    });
+  }
+
+  async saveCurrentDesign() {
+    if (this._savingDesign) return;
+    if (!this.project.designId) {
+      this.openSaveDesignDialog();
+      return;
+    }
+    await this.performSaveDesign(this.project.name, this.project.designId);
+  }
+
+  async performSaveDesign(name, designId = null) {
+    if (this._savingDesign) return null;
+    this._savingDesign = true;
+    try {
+      const cleanName = String(name || '').trim().slice(0, 80);
+      if (!cleanName) throw new Error('Пустое название проекта');
+      let projectText = '';
+      let thumbnail = null;
+      let triangles = 0;
+      await this.busy('Сохраняю проект…', async () => {
+        projectText = projectToFile(this.project, this.assets);
+        triangles = this.sceneTriangles();
+        thumbnail = await this.captureDesignThumbnail();
+      });
+      const result = await saveDesignRecord({
+        id: designId,
+        name: cleanName,
+        projectText,
+        thumbnail,
+        triangles,
+        bytes: projectText.length,
+      });
+      const entry = result?.entry;
+      if (!entry?.id) throw new Error('Хранилище не вернуло идентификатор проекта');
+      this.project.designId = entry.id;
+      this.project.name = cleanName;
+      this.dom.projectName.value = cleanName;
+      this._designSavedHash = contentHash(this.project);
+      this.markSaved();
+      this.scheduleAutosave();
+      if (designsBackend() === 'desktop') {
+        this.toast(
+          `Сохранено: ${cleanName}`,
+          'success',
+          'Открыть папку',
+          () => openDesignsFolder().catch((error) => this.toast(error.message, 'error')),
+        );
+      } else {
+        this.toast(`Сохранено: ${cleanName}`, 'success');
+      }
+      return entry;
+    } catch (error) {
+      console.error(error);
+      this.toast(`Не удалось сохранить проект: ${error.message}`, 'error');
+      return null;
+    } finally {
+      this._savingDesign = false;
+    }
+  }
+
+  async captureDesignThumbnail() {
+    try {
+      const overlays = [
+        this.viewer.selectionBox,
+        ...this.viewer.selectionEdges,
+        this.viewer.faceOverlay,
+        this.viewer.measureGroup,
+        this.viewer.gizmo?.getHelper?.(),
+      ].filter(Boolean);
+      const visibility = overlays.map((overlay) => overlay.visible);
+      overlays.forEach((overlay) => {
+        overlay.visible = false;
+      });
+      const source = this.viewer.screenshotDataURL();
+      overlays.forEach((overlay, index) => {
+        overlay.visible = visibility[index];
+      });
+      this.viewer.requestRender?.();
+      if (!source) return null;
+      const image = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('Не удалось прочитать превью'));
+        img.src = source;
+      });
+      const width = 480;
+      const height = 300;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#0b0f16';
+      context.fillRect(0, 0, width, height);
+      const scale = Math.max(width / image.width, height / image.height);
+      const drawWidth = image.width * scale;
+      const drawHeight = image.height * scale;
+      context.drawImage(
+        image,
+        (width - drawWidth) / 2,
+        (height - drawHeight) / 2,
+        drawWidth,
+        drawHeight,
+      );
+      return canvas.toDataURL('image/jpeg', 0.84);
+    } catch (error) {
+      console.warn('Превью проекта не создано', error);
+      return null;
+    }
+  }
+
+  sceneTriangles() {
+    let total = 0;
+    for (const mesh of this.viewer.objects?.values?.() || []) {
+      const geometry = mesh.geometry;
+      if (!geometry) continue;
+      total += geometry.index
+        ? geometry.index.count / 3
+        : geometry.attributes.position.count / 3;
+    }
+    return Math.round(total);
+  }
+
   saveProject() {
     try {
       const text = projectToFile(this.project, this.assets);
       downloadBlob(new Blob([text], { type: 'application/json' }), projectFileName(this.project));
       this.markSaved(contentHash(this.project));
-      this.toast('Файл проекта сохранён', 'success');
+      this.toast('Файл .kubik3d скачан', 'success');
     } catch (error) {
       console.error(error);
-      this.toast(`Не удалось сохранить: ${error.message}`, 'error');
+      this.toast(`Не удалось скачать проект: ${error.message}`, 'error');
     }
   }
 
@@ -3276,12 +3689,14 @@ export class App {
     const ctrlEarly = event.ctrlKey || event.metaKey;
     if (ctrlEarly && event.code === 'KeyS') {
       event.preventDefault();
-      this.saveProject();
+      if (event.shiftKey) this.saveProject();
+      else this.saveCurrentDesign();
       return;
     }
     if (ctrlEarly && event.code === 'KeyO') {
       event.preventDefault();
-      this.dom.fileProject.click();
+      if (event.shiftKey) this.dom.fileProject.click();
+      else this.openDesignLibrary();
       return;
     }
     if (typing) {
@@ -3318,11 +3733,13 @@ export class App {
           return;
         case 'KeyS':
           event.preventDefault();
-          this.saveProject();
+          if (event.shiftKey) this.saveProject();
+          else this.saveCurrentDesign();
           return;
         case 'KeyO':
           event.preventDefault();
-          this.dom.fileProject.click();
+          if (event.shiftKey) this.dom.fileProject.click();
+          else this.openDesignLibrary();
           return;
         default:
           break;

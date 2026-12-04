@@ -82,6 +82,7 @@ export function projectToFile(project, assets) {
       savedAt: new Date().toISOString(),
       project: {
         name: project.name,
+        designId: project.designId || null,
         nodes: project.nodes,
         selection: project.selection,
         workplane: project.workplane,
@@ -102,6 +103,7 @@ export function projectFromFile(text, assets) {
     throw new Error('Это не файл проекта Кубик3D');
   }
   const project = createProject(data.project.name || 'Без названия');
+  project.designId = typeof data.project.designId === 'string' ? data.project.designId : null;
   project.nodes = Array.isArray(data.project.nodes) ? data.project.nodes : [];
   project.selection = Array.isArray(data.project.selection)
     ? data.project.selection
@@ -159,6 +161,7 @@ export function autosaveProject(app) {
         version: 1,
         project: {
           name: app.project.name,
+          designId: app.project.designId || null,
           nodes: app.project.nodes,
           selection: app.project.selection,
           workplane: app.project.workplane,

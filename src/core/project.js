@@ -14,6 +14,7 @@ export function createProject(name = 'Без названия') {
   return {
     version: 1,
     name,
+    designId: null,
     nodes: [],
     selection: [],
     workplane: 0,
