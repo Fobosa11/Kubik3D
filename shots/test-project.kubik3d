@@ -1,18 +1,18 @@
 {
  "format": "kubik3d",
  "version": 1,
- "savedAt": "2026-12-04T17:24:37.100Z",
+ "savedAt": "2026-12-04T17:46:51.699Z",
  "project": {
   "name": "РўРµСЃС‚РѕРІС‹Р№ РїСЂРѕРµРєС‚",
-  "designId": "dmx997690ig0tyx",
+  "designId": "dmx99zrruf6n53t",
   "nodes": [
    {
-    "id": "gmx996xf91",
+    "id": "gmx99zkjk1",
     "type": "group",
     "name": "Группа 1",
     "children": [
      {
-      "id": "svtuqsrh",
+      "id": "sn3k9976",
       "type": "shape",
       "kind": "box",
       "name": "Кубик",
@@ -43,7 +43,7 @@
       "visible": true
      },
      {
-      "id": "sfp9w4wn",
+      "id": "s45ww4td",
       "type": "shape",
       "kind": "cylinder",
       "name": "Цилиндр",
@@ -95,7 +95,7 @@
    }
   ],
   "selection": [
-   "gmx996xf91"
+   "gmx99zkjk1"
   ],
   "workplane": 0,
   "snap": 1,

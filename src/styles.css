@@ -3262,3 +3262,20 @@ input[type="range"] {
     font-size: 10px;
   }
 }
+
+.viewcube-bottom-shortcut {
+  width: 46px !important;
+  height: 24px !important;
+  padding: 0 3px !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 12px !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  color: var(--muted) !important;
+  font-size: 8px !important;
+  letter-spacing: 0.4px !important;
+}
+
+.viewcube-bottom-shortcut:hover {
+  color: var(--text) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+}
