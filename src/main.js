@@ -18,8 +18,13 @@ async function boot() {
       'position:fixed;inset:0;display:grid;place-items:center;padding:30px;background:#0b0e13;color:#e8ebf1;font:14px/1.5 Segoe UI,sans-serif;text-align:center;z-index:9999';
     box.innerHTML = `<div><h2>Не удалось запустить Кубик3D</h2><p style="color:#8b95a9">${String(
       error?.message || error,
-    )}</p><p style="color:#626c80">Проверьте, что видеокарта поддерживает WebGL2, и перезапустите приложение.</p></div>`;
+    )}</p><p style="color:#626c80">Проверьте, что видеокарта поддерживает WebGL2, и перезапустите приложение.</p><button id="reset-autosave" style="margin-top:16px;padding:9px 14px;border:1px solid #ff8a3d;border-radius:8px;background:rgba(255,138,61,.16);color:#ffd7bc;font:inherit;cursor:pointer">Сбросить автосохранение и перезапустить</button></div>`;
     document.body.appendChild(box);
+    box.querySelector('#reset-autosave')?.addEventListener('click', () => {
+      localStorage.removeItem('kubik3d.autosave.v1');
+      localStorage.removeItem('kubik3d.autosave.v1.meta');
+      location.reload();
+    });
   }
 }
 

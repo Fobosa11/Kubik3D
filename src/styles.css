@@ -757,12 +757,13 @@ svg {
 
 .viewcube {
   position: relative;
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   margin: 2px 2px 4px;
   transform-style: preserve-3d;
   transform: rotateX(-24deg) rotateY(-35deg);
   perspective: 280px;
+  transition: transform 0.06s linear;
 }
 
 .viewcube-face {
@@ -770,14 +771,14 @@ svg {
   inset: 0;
   display: grid;
   place-items: center;
-  width: 52px !important;
-  height: 52px !important;
+  width: 56px !important;
+  height: 56px !important;
   padding: 0 !important;
   border: 1px solid rgba(160, 190, 220, 0.35) !important;
   border-radius: 2px !important;
   background: linear-gradient(145deg, rgba(50, 62, 80, 0.96), rgba(24, 31, 42, 0.96)) !important;
   color: #cfd8e6 !important;
-  font-size: 7px !important;
+  font-size: 7.5px !important;
   letter-spacing: 0.2px;
   line-height: 1;
   backface-visibility: hidden;
@@ -791,22 +792,47 @@ svg {
 }
 
 .viewcube-top {
-  transform: rotateX(90deg) translateZ(26px);
+  transform: rotateX(90deg) translateZ(28px);
+}
+
+.viewcube-bottom {
+  transform: rotateX(-90deg) translateZ(28px);
 }
 
 .viewcube-front {
-  transform: translateZ(26px);
+  transform: translateZ(28px);
+}
+
+.viewcube-back {
+  transform: rotateY(180deg) translateZ(28px);
+}
+
+.viewcube-left {
+  transform: rotateY(-90deg) translateZ(28px);
 }
 
 .viewcube-right {
-  transform: rotateY(90deg) translateZ(26px);
+  transform: rotateY(90deg) translateZ(28px);
 }
 
 .viewcube-iso {
-  height: 22px !important;
-  padding: 0 5px !important;
+  width: 42px !important;
+  height: 24px !important;
+  padding: 0 4px !important;
+  border: 1px solid rgba(255, 138, 61, 0.55) !important;
+  border-radius: 12px !important;
+  background: linear-gradient(180deg, rgba(255, 138, 61, 0.24), rgba(255, 138, 61, 0.1)) !important;
+  color: #ffd7bc !important;
   font-size: 8px !important;
-  color: var(--muted) !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.7px !important;
+  text-transform: uppercase;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.viewcube-iso:hover {
+  background: linear-gradient(180deg, rgba(255, 138, 61, 0.38), rgba(255, 138, 61, 0.18)) !important;
+  color: #fff !important;
 }
 
 .measure-label {
@@ -3034,7 +3060,19 @@ input[type="range"] {
     gap: 9px;
   }
   .btn.ghost#btn-new {
-    display: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+    font-size: 0;
+  }
+
+  .btn.ghost#btn-new::before {
+    content: "+";
+    font-size: 17px;
+    line-height: 1;
   }
 }
 

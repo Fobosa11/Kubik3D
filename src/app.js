@@ -519,7 +519,12 @@ export class App {
     this.project.__assets = this.assets;
     this.history.reset(snapshotProject(this.project));
     this.savedHash = contentHash(this.project);
-    this.viewer.sync();
+    try {
+      this.viewer.sync();
+    } catch (error) {
+      console.error('Не удалось построить часть проекта', error);
+      this.toast('Часть проекта не удалось построить — объекты можно удалить или исправить', 'error');
+    }
     this.renderAll();
     if (restored.assetsOmitted) {
       this.toast(

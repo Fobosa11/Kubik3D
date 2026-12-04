@@ -98,8 +98,8 @@ export class Viewer {
     this.controls.screenSpacePanning = true;
     this.controls.minDistance = 18;
     this.controls.maxDistance = 2200;
-    this.controls.maxPolarAngle = Math.PI * 0.498;
-    this.controls.minPolarAngle = 0.03;
+    this.controls.maxPolarAngle = Math.PI * 0.985;
+    this.controls.minPolarAngle = 0.015;
     this.controls.zoomToCursor = true;
     this.controls.mouseButtons = {
       LEFT: THREE.MOUSE.ROTATE,
@@ -107,6 +107,7 @@ export class Viewer {
       RIGHT: THREE.MOUSE.PAN,
     };
     this.controls.update();
+    this.viewCube = document.querySelector('.viewcube');
 
     this.gizmo = new TransformControls(this.camera, canvas);
     this.gizmo.setSize(0.82);
@@ -330,7 +331,13 @@ export class Viewer {
           continue;
         }
       } else {
-        geometry = getBaseGeometry(node, assets);
+        try {
+          geometry = getBaseGeometry(node, assets);
+        } catch (error) {
+          console.warn(`Не удалось построить объект «${node.name}»`, error);
+          this.lastCsgError = error;
+          continue;
+        }
         if (!geometry) continue;
       }
       if (!geometry) continue;
@@ -669,7 +676,10 @@ export class Viewer {
 
     dom.addEventListener('contextmenu', (event) => event.preventDefault());
 
-    this.controls.addEventListener('change', () => this.app.requestRender());
+    this.controls.addEventListener('change', () => {
+      this.updateViewCube();
+      this.app.requestRender();
+    });
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(dom.parentElement || dom);
@@ -1009,6 +1019,7 @@ export class Viewer {
       back: new THREE.Vector3(0, 1, 0.04),
       right: new THREE.Vector3(1, 0, 0.04),
       left: new THREE.Vector3(-1, 0, 0.04),
+      bottom: new THREE.Vector3(0.002, 0.002, -1),
     };
     const direction = directions[name] || directions.iso;
     const box = this.sceneBounds();
@@ -1030,6 +1041,18 @@ export class Viewer {
       box.union(nodeBox);
     }
     return box;
+  }
+
+  updateViewCube() {
+    if (!this.viewCube || !this.controls) return;
+    const direction = this.camera.position.clone().sub(this.controls.target);
+    if (direction.lengthSq() < 1e-8) return;
+    direction.normalize();
+    const yaw = Math.atan2(direction.x, -direction.y);
+    const pitch = Math.asin(Math.max(-1, Math.min(1, direction.z)));
+    const yawDegrees = (yaw * 180) / Math.PI;
+    const pitchDegrees = (pitch * 180) / Math.PI;
+    this.viewCube.style.transform = `rotateX(${-pitchDegrees}deg) rotateY(${-yawDegrees}deg)`;
   }
 
   moveCamera(position, target, duration = 0) {
@@ -1063,6 +1086,7 @@ export class Viewer {
     }
 
     this.controls.update();
+    this.updateViewCube();
     this.renderer.render(this.scene, this.camera);
     this.updateMeasureLabel();
 

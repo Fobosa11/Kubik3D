@@ -1002,9 +1002,13 @@ function buildSketch(p) {
     if (layers.length !== 1) {
       throw new Error('Revolve поддерживает один контур; для нескольких слоёв используйте Extrude');
     }
-    const points = roundedContour(layers[0].points, layers[0].radii, 8);
-    if (points.some((point) => point[0] <= 0)) {
-      throw new Error('Для Revolve точки профиля должны иметь положительный радиус X');
+    let points = roundedContour(layers[0].points, layers[0].radii, 8);
+    // Старые проекты могли сохранить профиль, пересекающий ось. Сдвигаем его
+    // в положительную полуплоскость, чтобы Revolve не ломал запуск приложения.
+    const minX = Math.min(...points.map((point) => point[0]));
+    if (minX <= 0) {
+      const shift = 0.01 - minX;
+      points = points.map((point) => [point[0] + shift, point[1]]);
     }
     if (points.length < 3) throw new Error('Контур Revolve пуст');
     shape.moveTo(points[0][0], points[0][1]);
@@ -1017,8 +1021,12 @@ function buildSketch(p) {
   if (!customShape) {
     if (profile === 'contour') {
     const points = parseSketchContour(p.points);
-    if (revolving && points.some((point) => point.x <= 0)) {
-      throw new Error('Для Revolve точки профиля должны иметь положительный радиус X');
+    if (revolving) {
+      const minX = Math.min(...points.map((point) => point.x));
+      if (minX <= 0) {
+        const shift = 0.01 - minX;
+        for (const point of points) point.x += shift;
+      }
     }
     shape.moveTo(points[0].x, points[0].y);
     for (let i = 1; i < points.length; i += 1) shape.lineTo(points[i].x, points[i].y);
