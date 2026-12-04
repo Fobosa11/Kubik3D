@@ -93,6 +93,7 @@ import {
   fmt,
   nextTick,
   safeFilename,
+  setNodeFromMatrix,
   worldMatrix,
 } from './core/util.js';
 import {
@@ -173,6 +174,7 @@ export class App {
       btnGroup: document.getElementById('btn-group'),
       btnUngroup: document.getElementById('btn-ungroup'),
       btnWpTop: document.getElementById('wp-top'),
+      btnIso: document.getElementById('btn-iso'),
       btnOrtho: document.getElementById('btn-ortho'),
       btnFace: document.getElementById('btn-face-mode'),
       busy: document.getElementById('busy-overlay'),
@@ -406,7 +408,21 @@ export class App {
         dom.btnOrtho.classList.toggle('active', ortho);
         return;
       }
+      if (view === 'iso') {
+        this.viewer.setView('iso');
+        dom.btnIso?.classList.add('active');
+        return;
+      }
+      dom.btnIso?.classList.remove('active');
       this.viewer.setView(view);
+    });
+
+    dom.viewToolbar.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const button = event.target.closest('[data-view]');
+      if (!button) return;
+      event.preventDefault();
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
 
     document.querySelectorAll('[data-panel-toggle]').forEach((button) => {
@@ -1236,10 +1252,37 @@ export class App {
       nodeBBox(node, parent, this.assets, box);
       bounds.union(box);
     }
-    const center = bounds.getCenter(new THREE.Vector3()).getComponent(axis);
+    if (bounds.isEmpty()) {
+      this.toast('У выбранных объектов нет геометрии', 'info');
+      return;
+    }
+    const center = bounds.getCenter(new THREE.Vector3());
+    // Отражение относительно мировой плоскости X=center.x или Y=center.y.
+    // Матрица корректно учитывает поворот, вложенность в группы и зеркалит
+    // не только позицию, но и ориентацию объекта.
+    const reflection = new THREE.Matrix4()
+      .makeTranslation(center.x, center.y, center.z)
+      .multiply(new THREE.Matrix4().makeScale(axis === 0 ? -1 : 1, axis === 1 ? -1 : 1, 1))
+      .multiply(new THREE.Matrix4().makeTranslation(-center.x, -center.y, -center.z));
+    const selectedIds = new Set(nodes.map((node) => node.id));
+    const hasSelectedAncestor = (node) => {
+      let ancestor = parent.get(node.id);
+      while (ancestor) {
+        if (selectedIds.has(ancestor.id)) return true;
+        ancestor = parent.get(ancestor.id);
+      }
+      return false;
+    };
     for (const node of nodes) {
-      node.pos[axis] = round(center * 2 - node.pos[axis], 4);
-      node.scale[axis] *= -1;
+      if (hasSelectedAncestor(node)) continue;
+      const parentNode = parent.get(node.id);
+      const parentWorld = parentNode
+        ? worldMatrix(parentNode, parent, new THREE.Matrix4())
+        : new THREE.Matrix4();
+      const world = worldMatrix(node, parent, new THREE.Matrix4());
+      const reflectedWorld = reflection.clone().multiply(world);
+      const local = parentWorld.clone().invert().multiply(reflectedWorld);
+      setNodeFromMatrix(node, local);
     }
     this.afterMutation({ geometry: false, label: axis === 0 ? 'Отражение по X' : 'Отражение по Y' });
     this.viewer.updateSelectionVisuals();

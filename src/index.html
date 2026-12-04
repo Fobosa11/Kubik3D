@@ -146,21 +146,15 @@
         <div class="panel-backdrop" id="panel-backdrop"></div>
 
         <div class="view-toolbar" id="view-toolbar">
-          <div class="viewcube-wrap" title="Быстрый вид: сверху, спереди, справа">
-            <div class="viewcube" aria-label="Ориентация камеры">
-              <button class="viewcube-face viewcube-top" data-view="top" title="Вид сверху">Сверху</button>
-              <button class="viewcube-face viewcube-bottom" data-view="bottom" title="Вид снизу">Снизу</button>
-              <button class="viewcube-face viewcube-front" data-view="front" title="Вид спереди">Спереди</button>
-              <button class="viewcube-face viewcube-back" data-view="back" title="Вид сзади">Сзади</button>
-              <button class="viewcube-face viewcube-left" data-view="left" title="Вид слева">Слева</button>
-              <button class="viewcube-face viewcube-right" data-view="right" title="Вид справа">Справа</button>
+          <div class="viewcube-wrap" title="Куб видов: нажмите на видимую грань">
+            <div class="viewcube" id="viewcube" aria-label="Ориентация камеры"></div>
+            <div class="viewcube-modes" role="group" aria-label="Проекция">
+              <button class="viewcube-mode active" id="btn-iso" data-view="iso" title="Изометрический вид">Изо</button>
+              <button class="viewcube-mode" id="btn-ortho" data-view="ortho" title="Ортографическая проекция">Орто</button>
             </div>
-            <button class="viewcube-iso" data-view="iso" title="Изометрический вид">Изо</button>
-            <button class="viewcube-bottom-shortcut" data-view="bottom" title="Вид снизу">Снизу</button>
           </div>
           <span class="view-sep"></span>
           <button data-view="fit" title="Вписать всё (F)">Вписать</button>
-          <button data-view="ortho" id="btn-ortho" title="Ортографическая проекция">Орто</button>
           <span class="view-sep"></span>
           <button data-view="face" id="btn-face-mode" title="Выбор граней и фаска (F2)">Грани</button>
           <button data-view="measure" id="btn-measure" title="Линейка: измерить расстояние (M)">Линейка</button>

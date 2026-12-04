@@ -98,8 +98,8 @@ export class Viewer {
     this.controls.screenSpacePanning = true;
     this.controls.minDistance = 18;
     this.controls.maxDistance = 2200;
-    this.controls.maxPolarAngle = Math.PI * 0.985;
-    this.controls.minPolarAngle = 0.015;
+    this.controls.maxPolarAngle = Math.PI - 0.0001;
+    this.controls.minPolarAngle = 0.0001;
     this.controls.zoomToCursor = true;
     this.controls.mouseButtons = {
       LEFT: THREE.MOUSE.ROTATE,
@@ -108,6 +108,7 @@ export class Viewer {
     };
     this.controls.update();
     this.viewCube = document.querySelector('.viewcube');
+    this.buildViewCube();
 
     this.gizmo = new TransformControls(this.camera, canvas);
     this.gizmo.setSize(0.82);
@@ -226,7 +227,7 @@ export class Viewer {
     );
     this.shadowPlane.position.z = this.app.project.workplane + 0.015;
     this.shadowPlane.receiveShadow = true;
-    this.shadowPlane.renderOrder = 0;
+    this.shadowPlane.renderOrder = -11;
     this.environment.add(this.shadowPlane);
 
     this.rebuildBedDetails();
@@ -399,7 +400,7 @@ export class Viewer {
       flatShading: node.kind === 'mesh',
       transparent: alpha < 0.999,
       opacity: alpha,
-      depthWrite: alpha >= 0.999,
+      depthWrite: alpha > 0.01,
     });
   }
 
@@ -423,7 +424,7 @@ export class Viewer {
       material.needsUpdate = true;
     }
     material.opacity = alpha;
-    material.depthWrite = alpha >= 0.999;
+    material.depthWrite = alpha > 0.01;
     material.emissive.set(selected ? ACCENT : 0x000000);
     material.emissiveIntensity = selected ? 0.2 : 0;
     material.roughness = selected ? 0.46 : 0.58;
@@ -1043,16 +1044,123 @@ export class Viewer {
     return box;
   }
 
+  buildViewCube() {
+    const host = this.viewCube;
+    if (!host || host.dataset.ready === '1') return;
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 100 100');
+    svg.setAttribute('aria-hidden', 'false');
+    const faces = [
+      {
+        name: 'top',
+        label: 'Сверху',
+        title: 'Вид сверху',
+        normal: [0, 0, 1],
+        corners: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]],
+      },
+      {
+        name: 'bottom',
+        label: 'Снизу',
+        title: 'Вид снизу',
+        normal: [0, 0, -1],
+        corners: [[-1, 1, -1], [1, 1, -1], [1, -1, -1], [-1, -1, -1]],
+      },
+      {
+        name: 'front',
+        label: 'Спереди',
+        title: 'Вид спереди',
+        normal: [0, -1, 0],
+        corners: [[-1, -1, 1], [1, -1, 1], [1, -1, -1], [-1, -1, -1]],
+      },
+      {
+        name: 'back',
+        label: 'Сзади',
+        title: 'Вид сзади',
+        normal: [0, 1, 0],
+        corners: [[1, 1, 1], [-1, 1, 1], [-1, 1, -1], [1, 1, -1]],
+      },
+      {
+        name: 'right',
+        label: 'Справа',
+        title: 'Вид справа',
+        normal: [1, 0, 0],
+        corners: [[1, -1, 1], [1, 1, 1], [1, 1, -1], [1, -1, -1]],
+      },
+      {
+        name: 'left',
+        label: 'Слева',
+        title: 'Вид слева',
+        normal: [-1, 0, 0],
+        corners: [[-1, 1, 1], [-1, -1, 1], [-1, -1, -1], [-1, 1, -1]],
+      },
+    ];
+    this.viewCubeFaces = faces.map((face) => {
+      const group = document.createElementNS(ns, 'g');
+      group.classList.add('viewcube-face');
+      group.dataset.view = face.name;
+      group.dataset.face = face.name;
+      group.setAttribute('role', 'button');
+      group.setAttribute('tabindex', '0');
+      group.setAttribute('aria-label', face.title);
+      const title = document.createElementNS(ns, 'title');
+      title.textContent = face.title;
+      const polygon = document.createElementNS(ns, 'polygon');
+      const label = document.createElementNS(ns, 'text');
+      label.textContent = face.label;
+      group.append(title, polygon, label);
+      svg.append(group);
+      return { ...face, group, polygon, label };
+    });
+    host.append(svg);
+    host.dataset.ready = '1';
+  }
+
   updateViewCube() {
     if (!this.viewCube || !this.controls) return;
+    if (!this.viewCubeFaces) this.buildViewCube();
+    if (!this.viewCubeFaces) return;
     const direction = this.camera.position.clone().sub(this.controls.target);
     if (direction.lengthSq() < 1e-8) return;
     direction.normalize();
-    const yaw = Math.atan2(direction.x, -direction.y);
-    const pitch = Math.asin(Math.max(-1, Math.min(1, direction.z)));
-    const yawDegrees = (yaw * 180) / Math.PI;
-    const pitchDegrees = (pitch * 180) / Math.PI;
-    this.viewCube.style.transform = `rotateX(${-pitchDegrees}deg) rotateY(${-yawDegrees}deg)`;
+    // Базис камеры берём из азимута, а не из векторного произведения
+    // с мировой вертикалью: иначе у полюсов (вид сверху/снизу) правая ось
+    // поворачивается на 45° и куб «прыгает» ромбом.
+    const horizontal = Math.hypot(direction.x, direction.y);
+    const yaw = horizontal > 0.02 ? Math.atan2(direction.x, -direction.y) : 0;
+    const right = new THREE.Vector3(Math.cos(yaw), Math.sin(yaw), 0);
+    const forward = direction.clone().negate();
+    const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+    const scale = 44;
+    const center = 50;
+    const vertex = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    for (const face of this.viewCubeFaces) {
+      normal.set(face.normal[0], face.normal[1], face.normal[2]);
+      const facing = normal.dot(direction);
+      if (facing <= 0.015) {
+        face.group.style.display = 'none';
+        continue;
+      }
+      face.group.style.display = '';
+      const points = [];
+      for (const corner of face.corners) {
+        vertex.set(corner[0], corner[1], corner[2]);
+        points.push([
+          center + vertex.dot(right) * scale,
+          center - vertex.dot(up) * scale,
+        ]);
+      }
+      face.polygon.setAttribute(
+        'points',
+        points.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' '),
+      );
+      const cx = points.reduce((sum, point) => sum + point[0], 0) / points.length;
+      const cy = points.reduce((sum, point) => sum + point[1], 0) / points.length;
+      face.label.setAttribute('x', cx.toFixed(2));
+      face.label.setAttribute('y', cy.toFixed(2));
+      face.group.classList.toggle('is-edge', facing < 0.16);
+    }
   }
 
   moveCamera(position, target, duration = 0) {

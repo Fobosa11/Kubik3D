@@ -7,10 +7,28 @@ const page=await browser.newPage({viewport:{width:1600,height:1000}});
 const errors=[]; page.on('pageerror',e=>errors.push(e.message));
 await page.goto(url,{waitUntil:'load'}); await page.waitForFunction(()=>window.kubik?.viewer); await page.waitForTimeout(700);
 await page.evaluate(()=>{window.kubik.addShape('box'); window.kubik.viewer.setView('fit');}); await page.waitForTimeout(500);
-await page.locator('.viewcube-top').click(); await page.waitForTimeout(500);
+await page.locator('.viewcube-face[data-view="top"]').click(); await page.waitForTimeout(500);
 const cam=await page.evaluate(()=>window.kubik.viewer.camera.position.toArray());
 check('куб видов: сверху', cam[2] > 90 && Math.abs(cam[0]) < 20, JSON.stringify(cam.map(Math.round)));
 await page.evaluate(()=>window.kubik.viewer.setView('iso')); await page.waitForTimeout(500);
+const viewUi=await page.evaluate(()=>{
+  const iso=document.getElementById('btn-iso');
+  const ortho=document.getElementById('btn-ortho');
+  return {
+    adjacent: iso?.parentElement===ortho?.parentElement,
+    bottomShortcut: !!document.querySelector('.viewcube-bottom-shortcut'),
+    faces: document.querySelectorAll('.viewcube-face').length,
+  };
+});
+check('куб: 6 граней', viewUi.faces===6, String(viewUi.faces));
+check('куб: «Изо» и «Орто» рядом', viewUi.adjacent);
+check('куб: отдельной кнопки «Снизу» нет', !viewUi.bottomShortcut);
+await page.evaluate(()=>window.kubik.viewer.setView('bottom')); await page.waitForTimeout(500);
+const bottom=await page.evaluate(()=>({z:window.kubik.viewer.camera.position.z,face:getComputedStyle(document.querySelector('.viewcube-face[data-view="bottom"]')).display}));
+check('куб: вид снизу', bottom.z < -20 && bottom.face !== 'none', JSON.stringify(bottom));
+await page.evaluate(()=>window.kubik.viewer.setView('iso')); await page.waitForTimeout(400);
+const transparency=await page.evaluate(()=>{const app=window.kubik;const n=app.project.nodes.find(x=>x.type==='box')||app.project.nodes[0];n.opacity=.35;app.viewer.sync();const mesh=app.viewer.objects.get(n.id);return {gridOrder:app.viewer.grid.renderOrder,depth:mesh.material.depthWrite,transparent:mesh.material.transparent};});
+check('прозрачность: сетка не рисуется поверх', transparency.gridOrder>0 && transparency.depth===true, JSON.stringify(transparency));
 await page.locator('#btn-measure').click(); await page.waitForTimeout(200);
 const pt=await page.evaluate(()=>{const app=window.kubik;const V=app.viewer.camera.position.constructor;const v=new V(10,10,20).project(app.viewer.camera);const r=app.viewer.canvas.getBoundingClientRect();return {x:(v.x*.5+.5)*r.width+r.left,y:(-v.y*.5+.5)*r.height+r.top};});
 await page.mouse.click(pt.x,pt.y); await page.mouse.click(pt.x+80,pt.y+40); await page.waitForTimeout(300);
