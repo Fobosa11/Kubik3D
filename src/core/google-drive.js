@@ -17,7 +17,7 @@ const FOLDER_NAME = 'Kubik3D';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 // Публичный OAuth Client ID можно зашить здесь после настройки Google Cloud —
 // тогда на новых устройствах не придётся вводить его вручную.
-const DEFAULT_CLIENT_ID = '';
+const DEFAULT_CLIENT_ID = '602851838971-3sbsoc86taef1gd70gaagb8jfp0qto0u.apps.googleusercontent.com';
 
 let gisPromise = null;
 let folderId = null;
@@ -73,7 +73,7 @@ export function isGoogleSupported() {
 }
 
 export function getGoogleClientId() {
-  return (storageGet(localStorage, CLIENT_KEY) || DEFAULT_CLIENT_ID || '').trim();
+  return (DEFAULT_CLIENT_ID || storageGet(localStorage, CLIENT_KEY) || '').trim();
 }
 
 export function setGoogleClientId(value) {

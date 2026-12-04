@@ -213,6 +213,8 @@ export class App {
     this._designSavedHash = null;
     this._savingDesign = false;
     this._googleUploadRunning = false;
+    this._googleAutoSyncRunning = false;
+    this._lastGoogleAutoSync = 0;
     this._toastCount = 0;
     this._viewportHintHTML = this.dom.viewportHint.innerHTML;
     this.csgEngine = isManifoldReady() ? 'manifold' : 'bvh';
@@ -439,6 +441,10 @@ export class App {
     this.bindDragAndDrop();
     window.addEventListener('keydown', (event) => this.onKeyDown(event));
     window.addEventListener('beforeunload', () => this.flushAutosave());
+    window.addEventListener('focus', () => this.autoSyncGoogle());
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) this.autoSyncGoogle();
+    });
 
     document.getElementById('modal-close').addEventListener('click', () => this.closeModal());
     document.getElementById('modal-backdrop').addEventListener('click', () => this.closeModal());
@@ -2603,6 +2609,7 @@ export class App {
     if (this.project.designId && !this._savingDesign) {
       await this.autosaveLinkedDesign();
     }
+    await this.autoSyncGoogle();
     let data = null;
     try {
       data = await this.busy('Читаю Мои проекты…', () => listDesigns());
@@ -2767,6 +2774,7 @@ export class App {
       // всплывающее окно Google.
       await signInGoogle();
       const stats = await this.busy('Синхронизирую проекты…', () => syncGoogleDesigns());
+      this._lastGoogleAutoSync = Date.now();
       this.toast(
         `Google подключён. Загружено: ${stats.uploaded}, скачано: ${stats.downloaded}`,
         'success',
@@ -2778,9 +2786,32 @@ export class App {
     }
   }
 
+  async autoSyncGoogle() {
+    if (!getGoogleState().signedIn || this._googleAutoSyncRunning) return false;
+    if (Date.now() - this._lastGoogleAutoSync < 30000) return false;
+    this._googleAutoSyncRunning = true;
+    try {
+      await syncGoogleDesigns();
+      this._lastGoogleAutoSync = Date.now();
+      if (
+        this.dom.modalTitle.textContent === 'Мои проекты'
+        && !this.dom.modalRoot.classList.contains('hidden')
+      ) {
+        await this.refreshDesignLibrary();
+      }
+      return true;
+    } catch (error) {
+      console.warn('Автосинхронизация Google не удалась', error);
+      return false;
+    } finally {
+      this._googleAutoSyncRunning = false;
+    }
+  }
+
   async syncToGoogle() {
     try {
       const stats = await this.busy('Синхронизирую проекты…', () => syncGoogleDesigns());
+      this._lastGoogleAutoSync = Date.now();
       const suffix = stats.errors.length ? ` · ошибок: ${stats.errors.length}` : '';
       this.toast(
         `Синхронизация: загружено ${stats.uploaded}, скачано ${stats.downloaded}${suffix}`,

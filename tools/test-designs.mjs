@@ -15,7 +15,9 @@ await page.locator('.shape-tile[data-kind="box"]').click(); await page.waitForTi
 await page.click('#btn-save'); await page.waitForTimeout(350);
 check('первое сохранение открывает диалог', (await page.locator('#design-name').count())===1);
 await page.locator('#design-name').fill(projectName);
-await page.locator('#modal-foot .btn.primary').click(); await page.waitForTimeout(1200);
+await page.locator('#modal-foot .btn.primary').click();
+await page.waitForFunction(() => Boolean(window.kubik.project.designId), null, { timeout: 15000 });
+await page.waitForTimeout(300);
 const first=await page.evaluate(()=>({id:window.kubik.project.designId,name:window.kubik.project.name}));
 check('проект сохранён в библиотеку', Boolean(first.id) && first.name===projectName, JSON.stringify(first));
 await page.click('#btn-open'); await page.waitForTimeout(1000);
