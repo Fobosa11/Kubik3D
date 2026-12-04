@@ -42,6 +42,18 @@ import {
   saveDesign as saveDesignRecord,
 } from './core/designs.js';
 import {
+  deleteCloudDesign,
+  getGoogleClientId,
+  getGoogleState,
+  preloadGoogleIdentity,
+  restoreGoogleSession,
+  setGoogleClientId,
+  signInGoogle,
+  signOutGoogle,
+  syncGoogleDesigns,
+  uploadDesignById,
+} from './core/google-drive.js';
+import {
   SKETCH_PRESETS,
   createSketchPreset,
   sketchLayers,
@@ -200,9 +212,12 @@ export class App {
     this._designAutosaveRunning = false;
     this._designSavedHash = null;
     this._savingDesign = false;
+    this._googleUploadRunning = false;
     this._toastCount = 0;
     this._viewportHintHTML = this.dom.viewportHint.innerHTML;
     this.csgEngine = isManifoldReady() ? 'manifold' : 'bvh';
+    restoreGoogleSession();
+    preloadGoogleIdentity();
 
     this.buildChrome();
     this.buildShapeGrid();
@@ -603,6 +618,7 @@ export class App {
       });
       this._designSavedHash = hash;
       this.markSaved();
+      this.pushDesignToGoogle(this.project.designId);
     } catch (error) {
       console.warn('Автосохранение дизайна не удалось', error);
     } finally {
@@ -2651,6 +2667,7 @@ export class App {
       .join('');
     return `
       <div class="designs-dialog">
+        ${this.googleBarHTML()}
         <div class="designs-head">
           <div class="designs-location">
             <strong>Локальная библиотека</strong>
@@ -2676,6 +2693,172 @@ export class App {
         </div>
         <div class="designs-no-results" hidden>Ничего не найдено.</div>
       </div>`;
+  }
+
+  googleBarHTML() {
+    const state = getGoogleState();
+    const lastSync = state.lastSync
+      ? new Date(state.lastSync).toLocaleString('ru-RU', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+      : 'ещё не синхронизировалось';
+    if (!state.supported) {
+      return `
+        <div class="google-bar google-unsupported">
+          <div class="google-identity">
+            <span class="google-mark">G</span>
+            <div><strong>Google Диск</strong><small>Синхронизация доступна в веб-версии на https. В EXE-версии проекты хранятся локально.</small></div>
+          </div>
+          <a class="btn tiny" href="https://fobosa11.github.io/Kubik3D/" target="_blank" rel="noopener">Открыть веб-версию</a>
+        </div>`;
+    }
+    if (!state.clientId) {
+      return `
+        <div class="google-bar">
+          <div class="google-identity">
+            <span class="google-mark">G</span>
+            <div><strong>Google Диск не подключён</strong><small>Один раз создайте OAuth Client ID — после этого вход в свой аккаунт будет доступен с любого устройства.</small></div>
+          </div>
+          <button class="btn tiny primary" data-google-action="setup">Настроить Google</button>
+        </div>`;
+    }
+    if (!state.signedIn) {
+      return `
+        <div class="google-bar">
+          <div class="google-identity">
+            <span class="google-mark">G</span>
+            <div><strong>Вход в Google</strong><small>Проекты будут синхронизироваться с вашим Google Диском. Другие пользователи не получат к ним доступ.</small></div>
+          </div>
+          <div class="google-bar-actions">
+            <button class="btn tiny" data-google-action="setup">Настроить</button>
+            <button class="btn tiny primary" data-google-action="signin">Войти через Google</button>
+          </div>
+        </div>`;
+    }
+    const person = state.profile || {};
+    const label = person.name || person.email || 'Google-аккаунт';
+    return `
+      <div class="google-bar google-signed-in">
+        <div class="google-identity">
+          ${
+            person.picture
+              ? `<img class="google-avatar" src="${escapeHtml(person.picture)}" alt="" />`
+              : '<span class="google-mark">G</span>'
+          }
+          <div>
+            <strong>${escapeHtml(label)}</strong>
+            <small>${person.email ? `${escapeHtml(person.email)} · ` : ''}Google Диск · ${escapeHtml(lastSync)}</small>
+          </div>
+        </div>
+        <div class="google-bar-actions">
+          <button class="btn tiny" data-google-action="sync">Синхронизировать</button>
+          <button class="btn tiny" data-google-action="setup">Настроить</button>
+          <button class="btn tiny" data-google-action="signout">Выйти</button>
+        </div>
+      </div>`;
+  }
+
+  async signInToGoogle() {
+    try {
+      // Вызываем вход напрямую из клика, чтобы браузер не заблокировал
+      // всплывающее окно Google.
+      await signInGoogle();
+      const stats = await this.busy('Синхронизирую проекты…', () => syncGoogleDesigns());
+      this.toast(
+        `Google подключён. Загружено: ${stats.uploaded}, скачано: ${stats.downloaded}`,
+        'success',
+      );
+      await this.openDesignLibrary();
+    } catch (error) {
+      console.error(error);
+      this.toast(`Google: ${error.message}`, 'error');
+    }
+  }
+
+  async syncToGoogle() {
+    try {
+      const stats = await this.busy('Синхронизирую проекты…', () => syncGoogleDesigns());
+      const suffix = stats.errors.length ? ` · ошибок: ${stats.errors.length}` : '';
+      this.toast(
+        `Синхронизация: загружено ${stats.uploaded}, скачано ${stats.downloaded}${suffix}`,
+        stats.errors.length ? 'error' : 'success',
+      );
+      await this.openDesignLibrary();
+    } catch (error) {
+      console.error(error);
+      this.toast(`Синхронизация не выполнена: ${error.message}`, 'error');
+    }
+  }
+
+  async signOutFromGoogle() {
+    await signOutGoogle();
+    this.toast('Google отключён. Локальные проекты остались на месте.', 'info');
+    await this.openDesignLibrary();
+  }
+
+  async pushDesignToGoogle(id) {
+    if (!id || this._googleUploadRunning || !getGoogleState().signedIn) return;
+    this._googleUploadRunning = true;
+    try {
+      await uploadDesignById(id);
+    } catch (error) {
+      console.warn('Не удалось загрузить дизайн в Google Диск', error);
+    } finally {
+      this._googleUploadRunning = false;
+    }
+  }
+
+  openGoogleSetupDialog() {
+    const origin = window.location.origin;
+    const current = getGoogleClientId();
+    this.openModal({
+      title: 'Подключение Google Диска',
+      width: '680px',
+      content: `
+        <div class="google-setup">
+          <p>Google требует <b>OAuth Client ID</b>, созданный в вашем аккаунте Google Cloud. Это публичный идентификатор приложения, не пароль; он хранится только в этом браузере.</p>
+          <ol class="google-steps">
+            <li>Откройте <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Google Cloud Console → Credentials</a> и создайте проект.</li>
+            <li>В <b>APIs &amp; Services → Library</b> включите <b>Google Drive API</b>.</li>
+            <li>В <b>OAuth consent screen</b> выберите External, добавьте scope <code>https://www.googleapis.com/auth/drive.file</code> и свой email в Test users (пока приложение в Testing).</li>
+            <li><b>Create credentials → OAuth client ID → Web application</b>.</li>
+            <li>В <b>Authorized JavaScript origins</b> добавьте <code>${escapeHtml(origin)}</code>${origin !== 'https://fobosa11.github.io' ? ' и <code>https://fobosa11.github.io</code>' : ''}.</li>
+            <li>Скопируйте <b>Client ID</b> вида <code>1234567890-xxxx.apps.googleusercontent.com</code> в поле ниже.</li>
+          </ol>
+          <div class="field-row">
+            <label for="google-client-id">OAuth Client ID</label>
+            <input id="google-client-id" class="form-input" value="${escapeHtml(current)}" placeholder="....apps.googleusercontent.com" spellcheck="false" />
+          </div>
+          <p class="form-hint">Доступ к файлам: только <code>drive.file</code> — приложение видит лишь созданные им файлы в вашем Google Диске. Токен хранится в sessionStorage и не отправляется на сторонние серверы.</p>
+        </div>`,
+      actions: [
+        { label: 'Отмена', kind: 'ghost' },
+        {
+          label: 'Сохранить',
+          kind: 'primary',
+          onClick: async () => {
+            const input = this.dom.modalBody.querySelector('#google-client-id');
+            const value = String(input?.value || '').trim();
+            if (!value) {
+              this.toast('Вставьте OAuth Client ID', 'error');
+              return false;
+            }
+            if (!/\.apps\.googleusercontent\.com$/i.test(value)) {
+              this.toast('Client ID должен заканчиваться на .apps.googleusercontent.com', 'error');
+              return false;
+            }
+            setGoogleClientId(value);
+            preloadGoogleIdentity();
+            this.toast('Google Client ID сохранён', 'success');
+            setTimeout(() => this.openDesignLibrary(), 80);
+            return true;
+          },
+        },
+      ],
+    });
   }
 
   bindDesignLibrary(data) {
@@ -2718,6 +2901,16 @@ export class App {
       } catch (error) {
         this.toast(`Не удалось открыть папку: ${error.message}`, 'error');
       }
+    });
+
+    body.querySelectorAll('[data-google-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = button.dataset.googleAction;
+        if (action === 'setup') this.openGoogleSetupDialog();
+        else if (action === 'signin') this.signInToGoogle();
+        else if (action === 'sync') this.syncToGoogle();
+        else if (action === 'signout') this.signOutFromGoogle();
+      });
     });
 
     for (const card of cards) {
@@ -2777,6 +2970,9 @@ export class App {
       return;
     }
     try {
+      if (getGoogleState().signedIn) {
+        await this.busy('Удаляю проект из Google Диска…', () => deleteCloudDesign(id));
+      }
       await deleteDesignRecord(id);
       if (this.project.designId === id) this.project.designId = null;
       this.toast('Проект удалён', 'success');
@@ -2873,6 +3069,7 @@ export class App {
       } else {
         this.toast(`Сохранено: ${cleanName}`, 'success');
       }
+      this.pushDesignToGoogle(entry.id);
       return entry;
     } catch (error) {
       console.error(error);

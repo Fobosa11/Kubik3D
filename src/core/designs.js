@@ -121,6 +121,40 @@ export async function readDesign(id) {
   return { dir: 'Браузерное хранилище (IndexedDB)', projectText: record.projectText, entry: publicEntry(record) };
 }
 
+/**
+ * Импорт облачного проекта с сохранением серверных дат. Нужен синхронизации:
+ * обычный saveDesign всегда ставит updatedAt = сейчас, из-за чего сравнение
+ * «кто новее» ломалось бы при каждом скачивании.
+ */
+export async function importDesignRecord({
+  id,
+  name = 'Без названия',
+  createdAt = null,
+  updatedAt = null,
+  projectText,
+  thumbnail = null,
+  triangles = 0,
+  bytes = 0,
+}) {
+  if (desktopApi()) {
+    throw new Error('Облачная синхронизация доступна в браузерной версии');
+  }
+  if (!id || !projectText) throw new Error('Некорректный облачный проект');
+  const now = new Date().toISOString();
+  const record = {
+    id,
+    name: String(name || 'Без названия').slice(0, 80),
+    createdAt: createdAt || now,
+    updatedAt: updatedAt || now,
+    projectText,
+    thumbnail: thumbnail || null,
+    triangles: Number(triangles) || 0,
+    bytes: Number(bytes) || projectText.length,
+  };
+  await withStore('readwrite', (store) => requestToPromise(store.put(record)));
+  return { dir: 'Браузерное хранилище (IndexedDB)', entry: publicEntry(record) };
+}
+
 export async function deleteDesign(id) {
   const api = desktopApi();
   if (api) return api.remove(id);
