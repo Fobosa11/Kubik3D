@@ -231,7 +231,7 @@ export function showImportDialog(app, parsed) {
             <option value="10">×10 — файл в сантиметрах</option>
             <option value="25.4">×25,4 — файл в дюймах</option>
             <option value="0.1">×0,1 — файл в 0,1 мм</option>
-            <option value="0.0393701">×1/25,4 — файл в дюймах → мм</option>
+            <option value="1000">×1000 — файл в метрах</option>
           </select>
           <span class="form-hint">Если при импорте модель крошечная или огромная — поменяйте масштаб.</span>
         </div>

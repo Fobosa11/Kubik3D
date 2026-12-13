@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import { initCsg } from './src/core/csg.js';
+import { evaluateWorld, initCsg } from './src/core/csg.js';
 import { createShapeNode, getBaseGeometry, metricThreadDimensions, THREAD_PRESETS } from './src/core/shapes.js';
 import { inspectModel, meshVolume } from './src/core/analysis.js';
-import { geometriesToBinarySTL } from './src/core/stl.js';
+import { geometriesToBinarySTL, normalizeImportedGeometry } from './src/core/stl.js';
+import { composeMatrix } from './src/core/util.js';
 
 await initCsg(fs.readFileSync('node_modules/manifold-3d/manifold.wasm'));
 
@@ -32,6 +33,26 @@ const imported = new STLLoader().parse(stl);
 assert.deepEqual(bounds(imported).toArray(), [12, 8, 3], 'STL экспортирует миллиметры без масштабирования');
 imported.dispose();
 assert.equal(meshVolume(box), 288, 'STL/сцена без скрытого коэффициента масштаба');
+
+const rawMeterGeometry = new THREE.BoxGeometry(1, 2, 3);
+const meterGeometry = normalizeImportedGeometry(rawMeterGeometry, { scale: 1000 });
+rawMeterGeometry.dispose();
+assert.deepEqual(bounds(meterGeometry).toArray(), [1000, 2000, 3000], 'импорт метров переводится в миллиметры');
+meterGeometry.dispose();
+const scaledWorld = evaluateWorld(
+  createShapeNode('box', {
+    pos: [0, 0, 0],
+    scale: [2, 0.5, 3],
+    params: { width: 12, depth: 8, height: 3 },
+  }),
+  assets,
+  composeMatrix([0, 0, 0], [0, 0, 0], [2, 0.5, 3]),
+);
+assert.deepEqual(bounds(scaledWorld).toArray(), [24, 4, 9], 'STL получает масштаб объекта в миллиметрах');
+const scaledExport = new STLLoader().parse(geometriesToBinarySTL([scaledWorld]));
+assert.deepEqual(bounds(scaledExport).toArray(), [24, 4, 9], 'масштаб объекта сохраняется в экспортированном STL');
+scaledWorld.dispose();
+scaledExport.dispose();
 
 const metric = THREAD_PRESETS.filter((preset) => preset.group === 'metric');
 for (const preset of metric) {
