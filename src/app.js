@@ -1061,21 +1061,37 @@ export class App {
         result = worldGeometry;
         builtList = faces.map((face) => {
           const width = Math.min(requested, face.maxWidth);
-          minWidth = Math.min(minWidth, width);
-          return buildChamferCutters(face, width, this.chamferSmooth);
+          const built = buildChamferCutters(face, width, this.chamferSmooth);
+          minWidth = Math.min(minWidth, built.width);
+          return built;
         });
         if (builtList.some((built) => !built.cutters.length)) {
           throw new Error('У выбранной грани не найден замкнутый контур');
         }
-        for (const built of builtList) {
-          const next = subtractSolids(result, built.cutters);
-          if (result !== worldGeometry) result.dispose();
-          result = next;
-        }
+        // Все режущие тела применяем одним булевым вычитанием. При
+        // последовательных проходах второй резец строился по исходной
+        // геометрии и мог срезать уже готовую фаску соседней грани.
+        const cutters = builtList.flatMap((built) => built.cutters);
+        const next = subtractSolids(result, cutters);
+        if (result !== worldGeometry) result.dispose();
+        result = next;
       });
 
       if (!result || triangleCount(result) === 0) {
         throw new Error('Не удалось построить замкнутую фаску');
+      }
+      const check = inspectModel([result]);
+      if (!check.skipped && (check.openEdges > 0 || check.nonManifoldEdges > 0)) {
+        throw new Error('Фаска дала разомкнутое или негерметичное тело');
+      }
+      if (!check.skipped) {
+        const baseVolume = meshVolume(worldGeometry);
+        if (!(check.volume > 0) || check.volume > baseVolume * 1.01 + 1e-4) {
+          throw new Error('Фаска вывернула или увеличила тело');
+        }
+        if (baseVolume - check.volume < 1e-4) {
+          throw new Error('Фаска не сняла материал — уменьшите ширину');
+        }
       }
 
       this.applyFaceResult(node, result, faces.length > 1 ? 'Фаски' : 'Фаска');
@@ -1111,6 +1127,7 @@ export class App {
     this.assets.set(asset.id, asset);
     const replacement = createMeshNode(asset.id, node.name, {
       color: node.color,
+      opacity: node.opacity,
       isHole: node.isHole,
       visible: node.visible,
     });
@@ -3616,6 +3633,10 @@ export class App {
     const box = new THREE.Box3();
     nodeBBox(node, parent, this.assets, box);
     const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
+    // У группы начало координат может быть в центре объединённых габаритов,
+    // а после вычитания центр остаётся в другом месте. Показываем реальный
+    // центр результата, а не pos группы.
+    const center = box.isEmpty() ? node.pos : box.getCenter(new THREE.Vector3());
 
     let geometry = null;
     try {
@@ -3714,7 +3735,7 @@ export class App {
           <div class="info-cell"><span>Габариты</span><strong>${fmt(size.x, 1)} × ${fmt(size.y, 1)} × ${fmt(size.z, 1)} мм</strong></div>
           <div class="info-cell"><span>Объём</span><strong>${volume === null ? '—' : `${fmt(volume / 1000, 1)} см³`}</strong></div>
           <div class="info-cell"><span>Треугольники</span><strong>${numberFormat(tris)}</strong></div>
-          <div class="info-cell"><span>Позиция центра</span><strong>${fmt(node.pos[0], 1)}, ${fmt(node.pos[1], 1)}, ${fmt(node.pos[2], 1)}</strong></div>
+          <div class="info-cell"><span>Позиция центра</span><strong>${fmt(center.x, 1)}, ${fmt(center.y, 1)}, ${fmt(center.z, 1)}</strong></div>
         </div>
       </section>
 

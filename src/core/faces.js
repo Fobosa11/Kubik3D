@@ -40,7 +40,11 @@ export function collectFace(geometry, matrixWorld, triangleIndex) {
   const a = getVertex(ia);
   const b = getVertex(ib);
   const c = getVertex(ic);
+  const mirrored = matrixWorld.determinant() < 0;
   const normal = triangleNormal(a, b, c);
+  // Отрицательный масштаб (отражение) переворачивает обход вершин.
+  // Возвращаем нормаль наружу, иначе фаска режет не в ту сторону.
+  if (mirrored) normal.negate();
   const planeD = normal.dot(a);
 
   const triangles = [];
@@ -62,6 +66,7 @@ export function collectFace(geometry, matrixWorld, triangleIndex) {
     const p1 = getVertex(i1);
     const p2 = getVertex(i2);
     const n = triangleNormal(p0, p1, p2);
+    if (mirrored) n.negate();
     if (n.dot(normal) < NORMAL_EPS) continue;
     if (Math.abs(n.dot(p0) - planeD) > PLANE_EPS) continue;
 
@@ -106,15 +111,23 @@ export function collectFace(geometry, matrixWorld, triangleIndex) {
   const size = bounds.getSize(new THREE.Vector3());
   const extents = [size.x, size.y, size.z].filter((value) => value > 0.001).sort((a, b) => a - b);
   const minExtent = extents.length ? extents[0] : 1;
+  const boundary = [];
+  let perimeter = 0;
+  for (const record of edgeMap.values()) {
+    if (record.count === 1) {
+      boundary.push(record);
+      perimeter += record.length;
+    }
+  }
+
+  // Ширина фаски не должна превышать половину узкой части грани.
+  // area/perimeter даёт характерную «толщину» даже для грани с отверстием,
+  // а minExtent — защита для очень вытянутых контуров.
+  const spanLimit = perimeter > 1e-6 ? (area / perimeter) * 1.15 : Infinity;
   const maxWidth = Math.max(
     0.05,
-    Math.min(0.45 * minExtent, Math.sqrt(area) * 0.32),
+    Math.min(0.45 * minExtent, Math.sqrt(area) * 0.32, spanLimit),
   );
-
-  const boundary = [];
-  for (const record of edgeMap.values()) {
-    if (record.count === 1) boundary.push(record);
-  }
 
   return {
     normal: normal.clone(),
@@ -126,6 +139,7 @@ export function collectFace(geometry, matrixWorld, triangleIndex) {
     boundary,
     triangleIndex,
     maxWidth,
+    perimeter,
     bounds,
   };
 }
@@ -196,6 +210,42 @@ function buildBoundaryLoops(face) {
     if (loop.length >= 3) loops.push(loop);
   }
   return loops;
+}
+
+function mergeCollinearLoop(loop) {
+  if (!loop || loop.length < 4) return loop || [];
+  const merged = [];
+  for (const edge of loop) {
+    const last = merged[merged.length - 1];
+    if (last) {
+      const previousDir = new THREE.Vector3().subVectors(last.b, last.a).normalize();
+      const nextDir = new THREE.Vector3().subVectors(edge.b, edge.a).normalize();
+      if (previousDir.dot(nextDir) > 0.99995) {
+        last.b = edge.b.clone();
+        last.length = last.a.distanceTo(last.b);
+        continue;
+      }
+    }
+    merged.push({
+      a: edge.a.clone(),
+      b: edge.b.clone(),
+      third: edge.third.clone(),
+      length: edge.length,
+    });
+  }
+  // Иногда T-образный стык даёт лишнюю точку на замыкании цикла.
+  if (merged.length > 3) {
+    const first = merged[0];
+    const last = merged[merged.length - 1];
+    const previousDir = new THREE.Vector3().subVectors(last.b, last.a).normalize();
+    const nextDir = new THREE.Vector3().subVectors(first.b, first.a).normalize();
+    if (previousDir.dot(nextDir) > 0.99995) {
+      first.a = last.a.clone();
+      first.length = first.a.distanceTo(first.b);
+      merged.pop();
+    }
+  }
+  return merged;
 }
 
 function signedVolume(positions) {
@@ -298,18 +348,29 @@ function buildLoopCutter(loop, face, width, smoothSegments = 1) {
 export function buildChamferCutters(face, width, smoothSegments = 1) {
   const safeWidth = Math.max(0.005, Math.min(width, face.maxWidth));
   const loops = buildBoundaryLoops(face);
-  const loopGeometries = loops.map((loop) =>
-    buildLoopCutter(loop, face, safeWidth, smoothSegments),
-  );
+  const loopGeometries = [];
+  let appliedWidth = safeWidth;
+  for (const rawLoop of loops) {
+    const loop = mergeCollinearLoop(rawLoop);
+    let minEdge = Infinity;
+    for (const edge of loop) minEdge = Math.min(minEdge, edge.a.distanceTo(edge.b));
+    if (!Number.isFinite(minEdge) || minEdge < 1e-4) continue;
+    // На резьбовой кромке шаг сегментов меньше миллиметра. Если резать её
+    // общей шириной фаски, соседние профили самопересекаются и тело рвётся.
+    const loopWidth = Math.min(safeWidth, minEdge * 0.42);
+    if (loopWidth < 0.01) continue;
+    appliedWidth = Math.min(appliedWidth, loopWidth);
+    loopGeometries.push(buildLoopCutter(loop, face, loopWidth, smoothSegments));
+  }
   if (!loopGeometries.length) return { cutters: [], width: safeWidth, loops: 0 };
   if (loopGeometries.length === 1) {
-    return { cutters: loopGeometries, width: safeWidth, loops: 1 };
+    return { cutters: loopGeometries, width: appliedWidth, loops: 1 };
   }
   const merged = mergeGeometries(loopGeometries, false);
   for (const geometry of loopGeometries) geometry.dispose();
   return {
     cutters: merged ? [merged] : [],
-    width: safeWidth,
+    width: appliedWidth,
     loops: loops.length,
   };
 }

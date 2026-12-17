@@ -691,7 +691,18 @@ export class Viewer {
     this.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    return this.raycaster.intersectObjects(this.meshList, false);
+    // У отражённых объектов отрицательный масштаб переворачивает обход
+    // треугольников, и Raycaster со стороной FrontSide пропускает видимую
+    // грань. На время луча включаем DoubleSide и затем возвращаем как было.
+    const sides = this.meshList.map((mesh) => mesh.material.side);
+    for (const mesh of this.meshList) mesh.material.side = THREE.DoubleSide;
+    try {
+      return this.raycaster.intersectObjects(this.meshList, false);
+    } finally {
+      this.meshList.forEach((mesh, index) => {
+        mesh.material.side = sides[index];
+      });
+    }
   }
 
   setMeasureMode(active) {

@@ -9,6 +9,7 @@ import {
   worldMatrix,
 } from './util.js';
 import { SHAPE_DEFS, disposeGeometry, getBaseGeometry } from './shapes.js';
+import { bumpCsg, evaluateGroupResult } from './csg.js';
 
 export function createProject(name = 'Без названия') {
   return {
@@ -55,6 +56,21 @@ export function nodeBBox(node, parentMap, assets, target = new THREE.Box3()) {
   const walk = (item, matrixParent) => {
     matrix.copy(matrixParent).multiply(nodeMatrix(item, childMatrix));
     if (item.type === 'group') {
+      // Для группы важны габариты РЕЗУЛЬТАТА булевых операций, а не сумма
+      // габаритов детей: отверстие может выходить за пределы оставшейся
+      // детали, и тогда центр/привязка считались по пустоте.
+      try {
+        const result = evaluateGroupResult(item, assets);
+        if (result?.geometry) {
+          if (!result.geometry.boundingBox) result.geometry.computeBoundingBox();
+          if (result.geometry.boundingBox && !result.geometry.boundingBox.isEmpty()) {
+            target.union(result.geometry.boundingBox.clone().applyMatrix4(matrix));
+            return;
+          }
+        }
+      } catch (error) {
+        console.warn(`Не удалось получить габариты группы «${item.name}»`, error);
+      }
       for (const child of item.children || []) walk(child, matrix);
       return;
     }
@@ -128,6 +144,33 @@ export function createGroupFromSelection(project) {
   project.nodes = project.nodes.filter((n) => !selectedIds.has(n.id));
   project.nodes.splice(insertIndex, 0, group);
   project.selection = [group.id];
+
+  // Начало координат группы ставим в центр РЕЗУЛЬТАТА булевых операций,
+  // а не в центр суммы габаритов. Иначе вращение группы с вырезом идёт
+  // вокруг пустоты, а «Позиция центра» показывает несуществующий центр.
+  try {
+    const result = evaluateGroupResult(group, project.__assets || new Map());
+    if (result?.geometry) {
+      if (!result.geometry.boundingBox) result.geometry.computeBoundingBox();
+      const localCenter = result.geometry.boundingBox?.getCenter(new THREE.Vector3());
+      if (localCenter && Number.isFinite(localCenter.x)) {
+        const delta = localCenter.clone();
+        if (delta.lengthSq() > 1e-10) {
+          group.pos = [group.pos[0] + delta.x, group.pos[1] + delta.y, group.pos[2] + delta.z];
+          for (const child of group.children || []) {
+            child.pos = [
+              child.pos[0] - delta.x,
+              child.pos[1] - delta.y,
+              child.pos[2] - delta.z,
+            ];
+          }
+          bumpCsg();
+        }
+      }
+    }
+  } catch (error) {
+    console.warn('Не удалось выставить центр группы по результату', error);
+  }
   return group;
 }
 

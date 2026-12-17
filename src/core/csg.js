@@ -53,9 +53,60 @@ export function bumpCsg() {
   groupCache.clear();
 }
 
+function flipWinding(geometry) {
+  const index = geometry.index;
+  if (index) {
+    const array = index.array;
+    for (let i = 0; i + 2 < array.length; i += 3) {
+      const tmp = array[i + 1];
+      array[i + 1] = array[i + 2];
+      array[i + 2] = tmp;
+    }
+    index.needsUpdate = true;
+    return;
+  }
+  const position = geometry.attributes.position;
+  if (!position) return;
+  for (let t = 0; t + 2 < position.count; t += 3) {
+    for (let k = 0; k < 3; k += 1) {
+      const a = t * 3 + k;
+      const b = (t + 1) * 3 + k;
+      const tmp = position.array[a];
+      position.array[a] = position.array[b];
+      position.array[b] = tmp;
+    }
+  }
+  position.needsUpdate = true;
+}
+
+function signedVolumeOf(geometry) {
+  const position = geometry.attributes.position;
+  if (!position) return 0;
+  const index = geometry.index;
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const count = index ? index.count : position.count;
+  let volume = 0;
+  for (let i = 0; i + 2 < count; i += 3) {
+    const ia = index ? index.getX(i) : i;
+    const ib = index ? index.getX(i + 1) : i + 1;
+    const ic = index ? index.getX(i + 2) : i + 2;
+    a.fromBufferAttribute(position, ia);
+    b.fromBufferAttribute(position, ib);
+    c.fromBufferAttribute(position, ic);
+    volume += a.dot(b.clone().cross(c)) / 6;
+  }
+  return volume;
+}
+
 function stripAndWeld(geometry, matrix = null) {
   let result = geometry.clone();
   if (matrix) result.applyMatrix4(matrix);
+  // Отрицательный масштаб (например, после «Отразить X/Y») меняет ориентацию
+  // треугольников. Если этого не учесть, Manifold получает вывернутое тело
+  // и булева операция рвёт углы.
+  if (matrix && matrix.determinant() < 0) flipWinding(result);
   for (const name of Object.keys(result.attributes)) {
     if (name !== 'position') result.deleteAttribute(name);
   }
@@ -72,6 +123,9 @@ function prepareGeometry(geometry, matrix = null) {
     for (let i = 0; i < indices.length; i += 1) indices[i] = i;
     result.setIndex(new THREE.BufferAttribute(indices, 1));
   }
+  // Если геометрия уже была запечена с отрицательным масштабом (мир для
+  // фаски/выдавливания), определяем ориентацию по знаку объёма.
+  if (signedVolumeOf(result) < 0) flipWinding(result);
   result.computeVertexNormals();
   result.computeBoundingBox();
   result.computeBoundingSphere();
@@ -177,25 +231,61 @@ function booleanOp(a, b, operation) {
   return bvhBoolean(a, b, operation);
 }
 
-function unionAll(geometries) {
+function manifoldBatch(geometries, operation) {
+  const manifolds = [];
+  const prepared = [];
+  let result = null;
+  try {
+    for (const geometry of geometries) {
+      // Результат meshToGeometry — с развёрнутыми нормалями (non-indexed).
+      // Manifold принимает только индексный меш: перед каждой операцией
+      // пересобираем вершины, иначе он вернёт ошибку, а резервный BSP
+      // порвёт рёбра (именно это ломало углы после union + вычитания).
+      const ready = prepareGeometry(geometry);
+      prepared.push(ready);
+      manifolds.push(toManifold(ready));
+    }
+    result = operation === 'union'
+      ? manifoldApi.Manifold.union(manifolds)
+      : manifoldApi.Manifold.difference(manifolds);
+    const status = result.status();
+    if (status && status !== 'NoError') throw new Error(`manifold: ${status}`);
+    return meshToGeometry(result.getMesh());
+  } finally {
+    if (result) result.delete();
+    for (const manifold of manifolds) manifold.delete();
+    for (const geometry of prepared) geometry.dispose();
+  }
+}
+
+function batchOp(geometries, operation) {
   if (!geometries.length) return null;
+  if (geometries.length === 1) return geometries[0];
+  if (manifoldReady) {
+    try {
+      return manifoldBatch(geometries, operation);
+    } catch (error) {
+      lastError = error;
+      console.warn('manifold batch не справился, резервный CSG', error);
+    }
+  }
   let result = geometries[0];
   for (let i = 1; i < geometries.length; i += 1) {
-    const merged = booleanOp(result, geometries[i], 'union');
+    const merged = bvhBoolean(result, geometries[i], operation);
     if (result !== geometries[0]) result.dispose();
     result = merged;
   }
   return result;
 }
 
+function unionAll(geometries) {
+  return batchOp(geometries, 'union');
+}
+
 function subtractAll(solid, holeGeometries) {
   if (!solid) return null;
   if (!holeGeometries.length) return solid;
-  const holes = holeGeometries.length === 1
-    ? holeGeometries[0]
-    : unionAll(holeGeometries);
-  if (!holes) return solid;
-  return booleanOp(solid, holes, 'difference');
+  return batchOp([solid, ...holeGeometries], 'difference');
 }
 
 function childResult(child, assets) {
@@ -323,9 +413,7 @@ export function subtractSolids(baseGeometry, cutterGeometries) {
   const base = prepareGeometry(baseGeometry);
   const cutters = cutterGeometries.map((geometry) => prepareGeometry(geometry));
   try {
-    const result = cutters.length === 1
-      ? booleanOp(base, cutters[0], 'difference')
-      : subtractAll(base, cutters);
+    const result = subtractAll(base, cutters);
     if (!result) return null;
     result.computeBoundingBox();
     result.computeBoundingSphere();
